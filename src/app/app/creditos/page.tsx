@@ -2,6 +2,8 @@
 import { useState } from 'react';
 import { useStore } from '@/client/store';
 import { Empty, Field, Modal, Notice, Page, useAction } from '@/client/ui/kit';
+import { api } from '@/client/api';
+import { creditAvailable, nextInstallment } from '@/shared/credit';
 import { money, round2 } from '@/shared/money';
 import { PAYMENT_LABELS } from '@/shared/operations';
 import type { ReceivableDto } from '@/shared/snapshot';
@@ -11,7 +13,7 @@ const METHODS = ['CASH', 'YAPE', 'PLIN', 'CARD', 'TRANSFER'] as const;
 const n = (v: string) => Number(v.replace(',', '.')) || 0;
 
 export default function Credits() {
-  const { view, submit, can } = useStore();
+  const { view, submit, can, online, sync } = useStore();
   const s = view!;
   const rows = s.receivables ?? [];
   const [paying, setPaying] = useState<ReceivableDto | null>(null);
@@ -19,7 +21,10 @@ export default function Credits() {
   const { busy, message, setMessage, run } = useAction();
   const today = todayISO();
   const total = round2(rows.reduce((sum, r) => sum + r.balance, 0));
-  const overdue = rows.filter((r) => r.dueDate && r.dueDate < today);
+  const next = (r: ReceivableDto) => nextInstallment({ principal: r.principal, installments: r.installments, balance: r.balance, firstDue: r.dueDate });
+  const overdue = rows.filter((r) => { const d = next(r).due; return d && d < today; });
+  const [limit, setLimit] = useState({ customerId: '', amount: '' });
+  const owedBy = (id: string) => round2(rows.filter((r) => r.customerId === id).reduce((sum, r) => sum + r.balance, 0));
 
   const open = (r: ReceivableDto) => { setPaying(r); setForm({ method: 'CASH', amount: r.balance.toFixed(2), reference: '' }); setMessage(null); };
 
@@ -32,17 +37,34 @@ export default function Credits() {
       </div>
       <Notice message={message} />
       {rows.map((r) => {
-        const late = !!r.dueDate && r.dueDate < today;
+        const nx = next(r);
+        const late = !!nx.due && nx.due < today;
         return (
           <div key={r.id} className="card row between">
             <span className="grow"><b>{r.customerName || 'Cliente'}</b> <span className="tag">{r.receipt}</span>{late && <span className="tag danger">Vencida</span>}
-              <small>Total {money(r.total)} · vence {r.dueDate ?? 'sin fecha'}</small></span>
+              <small>Total {money(r.total)} · {r.installments > 1 ? `cuota ${nx.index} de ${r.installments} (${money(nx.amount)}) vence ${nx.due ?? 'sin fecha'}` : `vence ${nx.due ?? 'sin fecha'}`}</small></span>
             <b>{money(r.balance)}</b>
             {can('credit.collect') && <button className="btn primary" onClick={() => open(r)}>Cobrar</button>}
           </div>
         );
       })}
       {!rows.length && <Empty>No hay cuentas por cobrar abiertas.</Empty>}
+      {can('credit.override') && (
+        <section className="card stack">
+          <h2>Cupo de crédito por cliente</h2>
+          <p className="muted">Sin cupo definido, el cliente no tiene tope. Con cupo 0 no se le vende al crédito. Superarlo solo lo autoriza un supervisor.</p>
+          <div className="row nowrap end-align">
+            <Field label="Cliente"><select value={limit.customerId} onChange={(e) => { const c = s.customers.find((x) => x.id === e.target.value); setLimit({ customerId: e.target.value, amount: c?.creditLimit == null ? '' : String(c.creditLimit) }); }}>
+              <option value="">— Elige —</option>{s.customers.map((c) => <option key={c.id} value={c.id}>{c.name} {c.docNumber}</option>)}</select></Field>
+            <Field label="Cupo S/ (vacío = sin tope)"><input inputMode="decimal" value={limit.amount} onChange={(e) => setLimit({ ...limit, amount: e.target.value })} /></Field>
+            <button className="btn primary" disabled={busy || !limit.customerId || !online} title={online ? '' : 'Requiere conexión'} onClick={() => run(async () => {
+              await api('customers/credit-limit', { body: { customerId: limit.customerId, creditLimit: limit.amount.trim() === '' ? null : round2(n(limit.amount)) } });
+              await sync(); return 'Cupo guardado';
+            })}>Guardar</button>
+          </div>
+          {limit.customerId && (() => { const c = s.customers.find((x) => x.id === limit.customerId); const left = creditAvailable(c?.creditLimit, owedBy(limit.customerId)); return <small>Deuda actual {money(owedBy(limit.customerId))}{left !== null && ` · disponible ${money(left)}`}</small>; })()}
+        </section>
+      )}
       {paying && (
         <Modal title={`Cobrar a ${paying.customerName || 'cliente'}`} onClose={() => setPaying(null)}>
           <p>Comprobante {paying.receipt} · saldo <b>{money(paying.balance)}</b></p>

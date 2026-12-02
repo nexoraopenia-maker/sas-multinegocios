@@ -135,10 +135,24 @@ export const createSale: Handler<'sale.create'> = async (tx, ctx, p, meta) => {
   }
 
   if (p.credit && customerId) {
+    // Cupo de crédito: la deuda abierta más esta venta no puede superarlo, salvo con autorización (credit.override).
+    await lock(tx, `credit:${ctx.tenantId}:${customerId}`);
+    const who = await tx.customer.findFirstOrThrow({ where: { tenantId: ctx.tenantId, id: customerId } });
+    if (who.creditLimit !== null) {
+      const owed = Number((await tx.receivable.aggregate({ where: { tenantId: ctx.tenantId, customerId, status: 'OPEN' }, _sum: { balance: true } }))._sum.balance ?? 0);
+      const limit = Number(who.creditLimit);
+      if (round2(owed + creditBalance) > limit + 0.001) {
+        const detail = `${who.name}: cupo ${money(limit)}, deuda ${money(owed)}, esta venta ${money(creditBalance)}`;
+        if (!ctx.permissions.has('credit.override')) throw new AppError(`Supera el cupo de crédito. ${detail}. Pide autorización a un supervisor.`, 403, 'CREDIT_LIMIT');
+        await notice(tx, ctx.tenantId, 'CREDIT_LIMIT', `Venta ${receiptNumber(p.series, p.number)} al crédito autorizada por encima del cupo. ${detail}`, p.branchId, { saleId: p.saleId });
+      }
+    }
+  }
+  if (p.credit && customerId) {
     await tx.receivable.create({
       data: {
-        tenantId: ctx.tenantId, saleId: p.saleId, customerId, branchId: p.branchId, total: totals.total, balance: creditBalance,
-        dueDate: p.credit.dueDate ? new Date(`${p.credit.dueDate}T00:00:00Z`) : null,
+        tenantId: ctx.tenantId, saleId: p.saleId, customerId, branchId: p.branchId, total: totals.total, principal: creditBalance, balance: creditBalance,
+        installments: p.credit.installments, dueDate: p.credit.dueDate ? new Date(`${p.credit.dueDate}T00:00:00Z`) : null,
       },
     });
   }

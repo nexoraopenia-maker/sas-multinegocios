@@ -1,3 +1,4 @@
+import ExcelJS from 'exceljs';
 import { randomUUID } from 'node:crypto';
 import { NextRequest } from 'next/server';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -6,14 +7,16 @@ import { routes } from '@/server/api/routes';
 import { authenticate } from '@/server/auth';
 import { disconnect, withTenant } from '@/server/db';
 import { saveProduct } from '@/server/domain/catalog';
+import { importProducts, importTemplate } from '@/server/domain/import';
 import { buildSnapshot } from '@/server/domain/queries';
 import { updateFeatures } from '@/server/platform';
 import { parseFeatures } from '@/shared/features';
 import { MODULE_DEFS, pageEnabled, type ModuleKey } from '@/shared/modules';
 import { BUSINESS_ROLES, permissionsFor, ROLE_LABELS } from '@/shared/permissions';
+import { creditAvailable, nextInstallment } from '@/shared/credit';
 import { missingForWholesale, priceFor, wholesaleApplies } from '@/shared/pricing';
 import { addDays, nextExpiry, todayISO } from '@/shared/stock';
-import { makeBusiness, makeProduct, makeRegister, makeUser, must, run, type Business } from './helpers';
+import { makeBusiness, makeProduct, makeRegister, makeUser, must, run, stockOf, type Business } from './helpers';
 
 describe('roles operativos', () => {
   it('existen caja, almacén y reponedor, con etiqueta', () => {
@@ -319,5 +322,219 @@ describe('módulos Finanzas / ERP e Importaciones / Aduanas', () => {
     expect(s).toMatchObject({ totalReceivable: 60, openCount: 1, collectedLast30Days: 40 });
     expect(s.aging.current).toBe(60);
     expect(s.topDebtors[0]).toMatchObject({ name: 'Cliente A', balance: 60 });
+  });
+});
+
+describe('cupo de crédito por cliente y cuotas', () => {
+  let a: Business, v: string, reg: Awaited<ReturnType<typeof makeRegister>>, customerId: string;
+  const features = (over: object = {}) => updateFeatures(a.root, a.tenantId, { ...parseFeatures({}), modules: { ...parseFeatures({}).modules, credit: true, ...over } });
+  const admin = async () => (await authenticate(a.adminAuth.token)).ctx!;
+  const sale = (qty: number, extra: object = {}) => ({
+    ...reg.sale(v, qty, 10), payments: [], customerId, credit: { dueDate: addDays(todayISO(), 10), installments: 1 }, ...extra,
+  });
+  beforeAll(async () => {
+    a = await makeBusiness();
+    await features();
+    v = await makeProduct(a, { price: 10, stock: 1000 });
+    reg = await makeRegister(await admin(), a.main);
+    customerId = randomUUID();
+    await must(await admin(), reg.deviceKey, 'sale.create', { ...reg.sale(v, 1, 10), customer: { id: customerId, name: 'Minimarket Sol' } });
+  });
+  afterAll(disconnect);
+
+  it('sin cupo definido no hay tope; el cupo lo fija solo quien autoriza y con el módulo', async () => {
+    expect((await run(await admin(), reg.deviceKey, 'sale.create', sale(50))).status).toBe('APPLIED'); // deuda 500
+    const { setCreditLimit } = await import('@/server/domain/credit');
+    const cashier = (await makeUser(a.admin, 'CASHIER', [a.main])).ctx!;
+    await expect(setCreditLimit(cashier, { customerId, creditLimit: 100 })).rejects.toMatchObject({ status: 403 });
+    await expect(setCreditLimit(await admin(), { customerId: randomUUID(), creditLimit: 100 })).rejects.toMatchObject({ status: 404 });
+    await features({ credit: false });
+    await expect(setCreditLimit(await admin(), { customerId, creditLimit: 100 })).rejects.toMatchObject({ code: 'FEATURE_DISABLED' });
+    await features();
+  });
+
+  it('la caja no puede superar el cupo (deuda abierta + venta); el supervisor sí, con aviso', async () => {
+    const { setCreditLimit } = await import('@/server/domain/credit');
+    await setCreditLimit(await admin(), { customerId, creditLimit: 700 });
+    const cashier = (await makeUser(a.admin, 'CASHIER', [a.main])).ctx!;
+    const cashierReg = await makeRegister(cashier, a.main);
+    const sell = (ctx: typeof cashier, r: typeof cashierReg, qty: number) => run(ctx, r.deviceKey, 'sale.create', { ...r.sale(v, qty, 10), payments: [], customerId, credit: { installments: 1 } });
+    expect((await sell(cashier, cashierReg, 20)).status).toBe('APPLIED'); // 500 + 200 = 700, justo en el cupo
+    const over = await sell(cashier, cashierReg, 1);
+    expect(over.status).toBe('REJECTED');
+    expect(over.error).toMatch(/cupo/i);
+    const owed = () => withTenant(a.tenantId, async (tx) => Number((await tx.receivable.aggregate({ where: { tenantId: a.tenantId, customerId, status: 'OPEN' }, _sum: { balance: true } }))._sum.balance));
+    expect(await owed()).toBe(700);
+    // Un pago a cuenta cuenta para el cupo: solo se suma lo financiado.
+    expect((await run(cashier, cashierReg.deviceKey, 'sale.create', { ...cashierReg.sale(v, 1, 10), payments: [{ method: 'CASH', amount: 4, reference: '' }], customerId, credit: { installments: 1 } })).status).toBe('REJECTED');
+    // El supervisor puede exceder y queda un aviso.
+    const supervisor = (await makeUser(a.admin, 'SUPERVISOR', [a.main])).ctx!;
+    const supReg = await makeRegister(supervisor, a.main);
+    expect((await sell(supervisor, supReg, 5)).status).toBe('APPLIED');
+    expect(await owed()).toBe(750);
+    const notices = await withTenant(a.tenantId, (tx) => tx.supervisorNotice.findMany({ where: { tenantId: a.tenantId, type: 'CREDIT_LIMIT' } }));
+    expect(notices).toHaveLength(1);
+    // Con cupo 0 no hay crédito para la caja; quitar el cupo (null) lo libera.
+    await setCreditLimit(await admin(), { customerId, creditLimit: 0 });
+    expect((await sell(cashier, cashierReg, 1)).status).toBe('REJECTED');
+    await setCreditLimit(await admin(), { customerId, creditLimit: null });
+    expect((await sell(cashier, cashierReg, 1)).status).toBe('APPLIED');
+  });
+
+  it('el cupo es por cliente y por negocio: otro cliente no se ve afectado', async () => {
+    const other = randomUUID();
+    const r = await run(await admin(), reg.deviceKey, 'sale.create', { ...reg.sale(v, 1, 10), payments: [], customer: { id: other, name: 'Otro' }, credit: { installments: 1 } });
+    expect(r.status).toBe('APPLIED');
+    expect(await withTenant(a.tenantId, (tx) => tx.customer.findFirstOrThrow({ where: { id: other } }))).toMatchObject({ creditLimit: null });
+  });
+
+  it('las cuotas se guardan y la próxima cuota vence cada 30 días', async () => {
+    const s = sale(3, { credit: { dueDate: addDays(todayISO(), 5), installments: 3 } }); // 30 en 3 cuotas de 10
+    await must(await admin(), reg.deviceKey, 'sale.create', s);
+    expect(await withTenant(a.tenantId, (tx) => tx.receivable.findFirstOrThrow({ where: { saleId: s.saleId } }))).toMatchObject({ installments: 3 });
+    expect((await run(await admin(), reg.deviceKey, 'sale.create', sale(1, { credit: { installments: 13 } }))).status).toBe('REJECTED');
+    const first = addDays(todayISO(), 5);
+    expect(nextInstallment({ principal: 30, installments: 3, balance: 30, firstDue: first })).toMatchObject({ index: 1, due: first, amount: 10 });
+    expect(nextInstallment({ principal: 30, installments: 3, balance: 20, firstDue: first })).toMatchObject({ index: 2, due: addDays(first, 30) });
+    expect(nextInstallment({ principal: 30, installments: 3, balance: 5, firstDue: first })).toMatchObject({ index: 3, due: addDays(first, 60) });
+    expect(creditAvailable(null, 50)).toBeNull();
+    expect(creditAvailable(100, 30)).toBe(70);
+  });
+
+  it('el cupo llega al dispositivo solo con el módulo de crédito', async () => {
+    const snap = await buildSnapshot(await admin(), a.main, randomUUID());
+    expect(snap.customers.some((c) => 'creditLimit' in c)).toBe(true);
+    await features({ credit: false });
+    expect((await buildSnapshot(await admin(), a.main, randomUUID())).customers.some((c) => 'creditLimit' in c)).toBe(false);
+    await features();
+  });
+});
+
+const headersOf = async (xlsx: Buffer) => {
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(xlsx as unknown as ArrayBuffer);
+  return (wb.worksheets[0].getRow(1).values as unknown[]).map(String);
+};
+
+describe('precio por mayor en carga masiva e historial', () => {
+  let a: Business;
+  const wholesale = (on: boolean) => updateFeatures(a.root, a.tenantId, { ...parseFeatures({}), modules: { ...parseFeatures({}).modules, wholesale: on } });
+  const admin = async () => (await authenticate(a.adminAuth.token)).ctx!;
+  const csv = (rows: string[]) => Buffer.from(`nombre,categoria,precio,precio_mayor,cantidad_minima_mayor,stock\n${rows.join('\n')}\n`);
+  const imp = async (text: Buffer, dryRun = false) => importProducts(await admin(), { file: text, filename: 'p.csv', branchId: a.main, dryRun });
+  beforeAll(async () => { a = await makeBusiness(); });
+  afterAll(disconnect);
+
+  it('una plantilla anterior, sin las columnas nuevas, sigue funcionando con el módulo apagado', async () => {
+    const old = Buffer.from('nombre,categoria,precio,stock\nGalleta clásica,Ropa,1.50,24\n');
+    expect((await imp(old)).ok).toBe(true);
+    const template = await importTemplate(await admin());
+    expect(await headersOf(template)).not.toContain('precio_mayor');
+  });
+
+  it('con el módulo apagado, usar las columnas nuevas se rechaza fila por fila', async () => {
+    const r = await imp(csv(['Atún lata,Ropa,5,4.2,12,10']));
+    expect(r.ok).toBe(false);
+    expect(r.errors[0].message).toMatch(/módulo/i);
+  });
+
+  it('con el módulo activo se importa el precio por mayor y queda en el historial', async () => {
+    await wholesale(true);
+    const r = await imp(csv(['Atún lata,Ropa,5,4.2,12,10', 'Arroz 1kg,Ropa,4,3.5,,20']));
+    expect(r.errors).toEqual([]);
+    expect(r.ok).toBe(true);
+    const rows = await withTenant(a.tenantId, (tx) => tx.variant.findMany({ where: { tenantId: a.tenantId, wholesalePrice: { not: null } }, include: { product: true } }));
+    const byName = Object.fromEntries(rows.map((x) => [x.product.name, x]));
+    expect(Number(byName['Atún lata'].wholesalePrice)).toBe(4.2);
+    expect(Number(byName['Atún lata'].wholesaleMinQty)).toBe(12);
+    expect(Number(byName['Arroz 1kg'].wholesaleMinQty)).toBe(1); // sin mínimo = desde 1
+    const history = await withTenant(a.tenantId, (tx) => tx.wholesalePriceHistory.findMany({ where: { tenantId: a.tenantId } }));
+    expect(history).toHaveLength(2);
+    expect(Number(history.find((h) => h.variantId === byName['Atún lata'].id)!.price)).toBe(4.2);
+    expect(await headersOf(await importTemplate(await admin()))).toEqual(expect.arrayContaining(['precio_mayor', 'cantidad_minima_mayor']));
+  });
+
+  it('valida precio por mayor mayor al unitario, mínimo sin precio y filas de productos que ya existen', async () => {
+    expect((await imp(csv(['Aceite,Ropa,10,12,6,5']), true)).errors[0].message).toMatch(/no puede superar/);
+    expect((await imp(csv(['Sal,Ropa,2,,12,5']), true)).errors[0].message).toMatch(/requiere precio_mayor/);
+    const existing = await withTenant(a.tenantId, (tx) => tx.variant.findFirstOrThrow({ where: { tenantId: a.tenantId, product: { name: 'Atún lata' } } }));
+    const dup = Buffer.from(`nombre,categoria,precio,sku,precio_mayor,stock\nAtún lata,Ropa,5,${existing.sku},3,5\n`);
+    expect((await imp(dup, true)).errors[0].message).toMatch(/ficha del producto/);
+  });
+
+  it('cambiar o quitar el precio por mayor desde el producto agrega al historial y a la auditoría', async () => {
+    const v = await withTenant(a.tenantId, (tx) => tx.variant.findFirstOrThrow({ where: { tenantId: a.tenantId, product: { name: 'Arroz 1kg' } }, include: { product: true } }));
+    const save = async (wholesalePrice: number | null) => saveProduct(await admin(), {
+      id: v.productId, categoryId: v.product.categoryId, name: v.product.name, brand: '', description: '', tracksExpiry: false, attributes: {}, active: true,
+      variants: [{ id: v.id, sku: v.sku, barcode: v.barcode, attributes: {}, price: 4, minStock: 0, active: true, wholesalePrice, wholesaleMinQty: 6 }],
+    });
+    await save(3.2);
+    await save(3.2); // sin cambios: no duplica
+    await save(null);
+    const history = await withTenant(a.tenantId, (tx) => tx.wholesalePriceHistory.findMany({ where: { tenantId: a.tenantId, variantId: v.id }, orderBy: { id: 'asc' } }));
+    expect(history.map((h) => (h.price === null ? null : Number(h.price)))).toEqual([3.5, 3.2, null]);
+    const audits = await withTenant(a.tenantId, (tx) => tx.auditLog.count({ where: { tenantId: a.tenantId, action: 'wholesale.change', entityId: v.id } }));
+    expect(audits).toBe(3);
+  });
+
+  it('el historial no cruza entre negocios', async () => {
+    const other = await makeBusiness();
+    expect(await withTenant(other.tenantId, (tx) => tx.wholesalePriceHistory.count())).toBe(0);
+  });
+});
+
+describe('reposición del reponedor: nada de precios, costos, caja ni aprobaciones', () => {
+  let a: Business, v: string;
+  beforeAll(async () => { a = await makeBusiness(); v = await makeProduct(a, { price: 12, stock: 100 }); });
+  afterAll(disconnect);
+
+  it('el servidor no le envía precios ni costos, pero sí el stock', async () => {
+    const r = (await makeUser(a.admin, 'RESTOCKER', [a.main, a.second])).ctx!;
+    const snap = await buildSnapshot(r, a.main, randomUUID());
+    const variant = snap.variants.find((x) => x.id === v)!;
+    expect(variant).toMatchObject({ price: 0, cost: null, wholesalePrice: null, wholesaleMinQty: null });
+    expect(snap.balances.some((b) => b.variantId === v && b.quantity === 100)).toBe(true);
+    expect(snap.variants.every((x) => x.cost === null && x.price === 0)).toBe(true);
+    const seller = (await makeUser(a.admin, 'SELLER', [a.main])).ctx!;
+    expect((await buildSnapshot(seller, a.main, randomUUID())).variants.find((x) => x.id === v)!.price).toBe(12);
+    const warehouse = (await makeUser(a.admin, 'WAREHOUSE', [a.main])).ctx!;
+    expect((await buildSnapshot(warehouse, a.main, randomUUID())).variants.find((x) => x.id === v)!.price).toBe(12);
+  });
+
+  it('flujo completo: pide reposición de bodega a tienda, el supervisor aprueba, bodega envía y la tienda recibe', async () => {
+    const restocker = (await makeUser(a.admin, 'RESTOCKER', [a.main, a.second])).ctx!;
+    const supervisor = (await makeUser(a.admin, 'SUPERVISOR', [a.main, a.second])).ctx!;
+    const key = randomUUID();
+    const transferId = randomUUID();
+    // Bodega = a.main (tiene el stock); tienda = a.second.
+    expect((await run(restocker, key, 'transfer.request', { transferId, fromBranchId: a.main, toBranchId: a.second, notes: 'Reposición de piso de venta', items: [{ variantId: v, quantity: 10 }] })).status).toBe('APPLIED');
+    expect((await run(restocker, key, 'transfer.ship', { transferId, items: [{ variantId: v, quantity: 10 }] })).status).toBe('REJECTED'); // sin aprobación
+    expect((await run(restocker, key, 'transfer.review', { transferId, approve: true })).status).not.toBe('APPLIED');
+    await must(supervisor, key, 'transfer.review', { transferId, approve: true });
+    await must(restocker, key, 'transfer.ship', { transferId, items: [{ variantId: v, quantity: 10 }] });
+    await must(restocker, key, 'transfer.receive', { transferId, items: [{ variantId: v, quantity: 10 }] });
+    expect(await stockOf(a.tenantId, a.second, v)).toBe(10);
+    expect(await stockOf(a.tenantId, a.main, v)).toBe(90);
+  });
+
+  it('una sucursal ajena no es accesible aunque la nombre', async () => {
+    const restocker = (await makeUser(a.admin, 'RESTOCKER', [a.second])).ctx!;
+    const r = await run(restocker, randomUUID(), 'transfer.request', { transferId: randomUUID(), fromBranchId: a.main, toBranchId: a.second, notes: '', items: [{ variantId: v, quantity: 1 }] });
+    // Puede pedir hacia su sucursal desde otra; pero no operar (enviar) en la que no es suya.
+    expect(r.status).toBe('APPLIED');
+    const ship = await run(restocker, randomUUID(), 'transfer.ship', { transferId: randomUUID(), items: [{ variantId: v, quantity: 1 }] });
+    expect(ship.status).not.toBe('APPLIED');
+  });
+
+  it('la merma del reponedor queda pendiente: no mueve stock hasta que el supervisor aprueba', async () => {
+    const restocker = (await makeUser(a.admin, 'RESTOCKER', [a.main])).ctx!;
+    const supervisor = (await makeUser(a.admin, 'SUPERVISOR', [a.main])).ctx!;
+    const before = await stockOf(a.tenantId, a.main, v);
+    const adjustmentId = randomUUID();
+    await must(restocker, randomUUID(), 'adjustment.request', { adjustmentId, branchId: a.main, kind: 'WASTE', reason: 'Vencido', items: [{ variantId: v, delta: -3 }] });
+    expect(await stockOf(a.tenantId, a.main, v)).toBe(before);
+    expect((await run(restocker, randomUUID(), 'adjustment.review', { adjustmentId, approve: true })).status).not.toBe('APPLIED');
+    await must(supervisor, randomUUID(), 'adjustment.review', { adjustmentId, approve: true });
+    expect(await stockOf(a.tenantId, a.main, v)).toBe(before - 3);
   });
 });

@@ -338,6 +338,8 @@ model Customer {
   docNumber String   @default("")
   phone     String   @default("")
   email     String   @default("")
+  /// Cupo de crédito. null = sin tope; 0 = sin crédito. Solo con el módulo `credit`.
+  creditLimit Decimal? @db.Decimal(12, 2)
   createdAt DateTime @default(now())
 
   @@unique([tenantId, id])
@@ -660,8 +662,12 @@ model Receivable {
   customerId String
   branchId   String
   total      Decimal   @db.Decimal(12, 2)
+  /// Monto financiado al crear la venta (total menos lo entregado a cuenta).
+  principal  Decimal   @default(0) @db.Decimal(12, 2)
   balance    Decimal   @db.Decimal(12, 2)
+  /// Vencimiento de la primera cuota; las demás vencen cada 30 días.
   dueDate    DateTime? @db.Date
+  installments Int     @default(1)
   /// OPEN | PAID | VOIDED
   status     String    @default("OPEN")
   createdAt  DateTime  @default(now())
@@ -671,4 +677,17 @@ model Receivable {
   @@unique([tenantId, saleId])
   @@index([tenantId, status, dueDate])
   @@index([tenantId, customerId])
+}
+
+/// Historial del precio por mayor (el precio unitario tiene `PriceHistory`). price null = se quitó.
+model WholesalePriceHistory {
+  id        BigInt   @id @default(autoincrement())
+  tenantId  String
+  variantId String
+  price     Decimal? @db.Decimal(12, 2)
+  minQty    Decimal? @db.Decimal(12, 3)
+  changedBy String
+  createdAt DateTime @default(now())
+
+  @@index([tenantId, variantId, createdAt])
 }

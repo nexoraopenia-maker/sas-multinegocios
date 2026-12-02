@@ -8,6 +8,7 @@ import { Receipt, type ReceiptData } from '@/client/ui/Receipt';
 import { FISCAL_DOCS, fiscalStatus, NO_FISCAL, type FiscalDoc } from '@/shared/fiscal';
 import { money, round2, saleTotals } from '@/shared/money';
 import { PAYMENT_LABELS, type PaymentMethodT } from '@/shared/operations';
+import { INSTALLMENT_DAYS, installmentAmount, MAX_INSTALLMENTS } from '@/shared/credit';
 import { missingForWholesale, priceFor, wholesaleApplies, type PriceTier } from '@/shared/pricing';
 import { addDays, allocateFefo, todayISO } from '@/shared/stock';
 
@@ -28,6 +29,7 @@ export default function Pos() {
   const [tier, setTier] = useState<PriceTier>('RETAIL');
   const [onCredit, setOnCredit] = useState(false);
   const [dueDate, setDueDate] = useState('');
+  const [installments, setInstallments] = useState(1);
   const [cart, setCart] = useState<Line[]>([]);
   const [paying, setPaying] = useState(false);
   const [payments, setPayments] = useState<Pay[]>([]);
@@ -86,6 +88,12 @@ export default function Pos() {
       if (!picked && !customer.name.trim()) throw new Error('La venta al crédito requiere un cliente: ábrelo en «Cliente».');
       if (creditBalance < 0.01) throw new Error('El pago cubre el total: cambia a contado.');
       if (payments.some((x) => x.method === 'VOUCHER')) throw new Error('No se combina un vale con una venta al crédito.');
+      // Aviso previo con los datos del dispositivo; el servidor es quien decide.
+      const limit = picked?.creditLimit;
+      if (picked && limit != null && !can('credit.override')) {
+        const owed = round2((s.receivables ?? []).filter((r) => r.customerId === picked.id).reduce((sum, r) => sum + r.balance, 0));
+        if (round2(owed + creditBalance) > limit + 0.001) throw new Error(`Supera el cupo de crédito de ${picked.name}: cupo ${money(limit)}, deuda ${money(owed)}. Pide autorización a un supervisor.`);
+      }
     }
     if (missing > 0) throw new Error(onCredit ? 'La entrega a cuenta supera el total.' : `Falta cobrar ${money(missing)}.`);
     const buyer = (s.customers.find((c) => c.id === customer.id)?.docNumber ?? customer.docNumber).trim();
@@ -113,7 +121,7 @@ export default function Pos() {
     const outcome = await submit('sale.create', {
       saleId: crypto.randomUUID(), branchId, series: device!.series, number, cashSessionId: s.cashSession?.id ?? null,
       customer: newCustomer, customerId: chosen?.id ?? null, items, payments: applied, fiscalDoc: fiscalDoc || null,
-      credit: onCredit ? { dueDate: dueDate || null } : null,
+      credit: onCredit ? { dueDate: dueDate || null, installments } : null,
     });
     const result = outcome.result as { fiscal?: string; fiscalReason?: string } | undefined;
     const fiscalNote = !fiscalDoc ? undefined
@@ -126,7 +134,7 @@ export default function Pos() {
       items: items.map((i, k) => ({ ...i, description: byId.get(i.variantId)!.label, total: totals.lines[k] })), pending: outcome.state === 'queued', fiscalNote,
       credit: onCredit ? { balance: creditBalance, dueDate: dueDate || null } : undefined,
     });
-    setCart([]); setPaying(false); setFiscalDoc(''); setOnCredit(false); setDueDate(''); setCustomer({ id: '', name: '', docNumber: '', phone: '', email: '' });
+    setCart([]); setPaying(false); setFiscalDoc(''); setOnCredit(false); setDueDate(''); setInstallments(1); setCustomer({ id: '', name: '', docNumber: '', phone: '', email: '' });
   });
 
   if (!device) return <Page title="Vender"><p className="msg info">Conéctate una vez para asignar a este dispositivo su serie de comprobantes.</p></Page>;
@@ -226,7 +234,12 @@ export default function Pos() {
               </Field>
               {onCredit && (
                 <>
-                  <Field label="Vence el"><input type="date" min={todayISO()} value={dueDate} onChange={(e) => setDueDate(e.target.value)} /></Field>
+                  <div className="grid2">
+                    <Field label={installments > 1 ? 'Vence la 1.ª cuota' : 'Vence el'}><input type="date" min={todayISO()} value={dueDate} onChange={(e) => setDueDate(e.target.value)} /></Field>
+                    <Field label="Cuotas" hint={installments > 1 ? `${installments} de ${money(installmentAmount(creditBalance, installments))}, cada ${INSTALLMENT_DAYS} días` : undefined}>
+                      <select value={installments} onChange={(e) => setInstallments(Number(e.target.value))}>{Array.from({ length: MAX_INSTALLMENTS }, (_, i) => i + 1).map((k) => <option key={k} value={k}>{k === 1 ? '1 (pago único)' : k}</option>)}</select>
+                    </Field>
+                  </div>
                   <p className="msg info">Se cobra ahora solo lo que ingreses arriba como entrega a cuenta; el resto queda como deuda del cliente. El cliente es obligatorio.</p>
                 </>
               )}

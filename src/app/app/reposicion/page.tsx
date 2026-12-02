@@ -1,0 +1,103 @@
+'use client';
+import { useState } from 'react';
+import { useStore } from '@/client/store';
+import { Empty, Field, Notice, Page, useAction } from '@/client/ui/kit';
+import { ProductPicker, stockOf, useItems } from '@/client/ui/products';
+import { round3 } from '@/shared/money';
+
+const n = (v: string) => Number(v.replace(',', '.')) || 0;
+const REASONS = ['Vencido', 'Dañado o roto', 'Perdido', 'Otro'];
+
+/** Reposición rápida hacia el piso de venta y reporte de mermas, sin precios, costos ni caja. */
+export default function Restock() {
+  const { view, branchId, submit, can, user } = useStore();
+  const { items, byId } = useItems();
+  const s = view!;
+  const others = s.branches.filter((b) => b.id !== branchId);
+  const [from, setFrom] = useState('');
+  const source = from || others[0]?.id || '';
+  const [lines, setLines] = useState<Record<string, string>>({});
+  const [waste, setWaste] = useState({ variantId: '', quantity: '1', reason: REASONS[0] });
+  const request = useAction();
+  const loss = useAction();
+  const name = (id: string) => s.branches.find((b) => b.id === id)?.name ?? '';
+  const canRequest = can('transfer.request') && user.features.multiBranch;
+  const canWaste = can('stock.adjust.request') && user.features.modules.adjustments;
+
+  // Productos del piso de venta en o bajo su mínimo, con lo que hay en la bodega elegida.
+  const needed = items.filter((i) => i.variant.active && i.product.active && i.variant.minStock > 0).map((i) => {
+    const here = stockOf(s, branchId, i.variant.id);
+    const there = source ? stockOf(s, source, i.variant.id) : 0;
+    return { ...i, here, there, suggest: Math.max(0, Math.min(there, round3(i.variant.minStock * 2 - here))) };
+  }).filter((i) => i.here <= i.variant.minStock).sort((a, b) => a.here - b.here);
+
+  const fill = () => setLines(Object.fromEntries(needed.filter((i) => i.suggest > 0).map((i) => [i.variant.id, String(i.suggest)])));
+
+  return (
+    <Page title="Reposición" actions={<a className="btn" href="/app/traslados">Ver traslados</a>}>
+      {canRequest ? (
+        others.length === 0 ? (
+          <div className="msg info row between">
+            <span>Para reponer desde una bodega, la bodega debe existir como sucursal.</span>
+            {can('branches.manage') && <a className="btn primary" href="/app/config?tab=branches&nueva=1">+ Crear bodega</a>}
+          </div>
+        ) : (
+          <section className="card stack">
+            <h2>Reponer {name(branchId)}</h2>
+            <Field label="Sacar de"><select value={source} onChange={(e) => { setFrom(e.target.value); setLines({}); }}>{others.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></Field>
+            <div className="row between">
+              <b>{needed.length} producto(s) en o bajo su mínimo</b>
+              {needed.some((i) => i.suggest > 0) && <button className="btn" onClick={fill}>Pedir lo sugerido</button>}
+            </div>
+            {needed.slice(0, 40).map((i) => (
+              <div key={i.variant.id} className="row between">
+                <span className="grow">{i.label}<small>Aquí {i.here} (mínimo {i.variant.minStock}) · en {name(source)}: {i.there}{i.there <= 0 ? ' · sin stock' : ''}</small></span>
+                <input className="qty" inputMode="decimal" aria-label={`Cantidad de ${i.label}`} value={lines[i.variant.id] ?? ''} placeholder={String(i.suggest || 0)}
+                  onChange={(e) => setLines({ ...lines, [i.variant.id]: e.target.value })} />
+              </div>
+            ))}
+            {!needed.length && <Empty>Nada bajo el mínimo. Escanea un producto para pedirlo igual.</Empty>}
+            <ProductPicker onPick={(i) => setLines({ ...lines, [i.variant.id]: lines[i.variant.id] ?? '1' })} />
+            {Object.keys(lines).filter((id) => !needed.some((x) => x.variant.id === id)).map((id) => (
+              <div key={id} className="row between"><span className="grow">{byId.get(id)?.label}<small>En {name(source)}: {stockOf(s, source, id)}</small></span>
+                <input className="qty" inputMode="decimal" aria-label="Cantidad" value={lines[id]} onChange={(e) => setLines({ ...lines, [id]: e.target.value })} />
+                <button className="btn ghost" aria-label="Quitar" onClick={() => { const next = { ...lines }; delete next[id]; setLines(next); }}>✕</button></div>
+            ))}
+            <Notice message={request.message} />
+            <button className="btn primary big" disabled={request.busy || !Object.values(lines).some((q) => n(q) > 0)} onClick={() => request.run(async () => {
+              const list = Object.entries(lines).filter(([, q]) => n(q) > 0).map(([variantId, q]) => ({ variantId, quantity: n(q) }));
+              const r = await submit('transfer.request', { transferId: crypto.randomUUID(), fromBranchId: source, toBranchId: branchId, notes: 'Reposición de piso de venta', items: list });
+              setLines({});
+              return r.state === 'queued' ? 'Pedido guardado; se enviará con conexión.' : 'Pedido enviado. El supervisor lo aprueba y, cuando llegue, confirma la recepción en Traslados.';
+            })}>Pedir reposición</button>
+          </section>
+        )
+      ) : (
+        <p className="msg info">{user.features.multiBranch ? 'Tu usuario no puede pedir reposición.' : 'La reposición entre bodega y tienda requiere la función multisucursal.'}</p>
+      )}
+
+      {canWaste && (
+        <section className="card stack">
+          <h2>Reportar merma</h2>
+          <p className="muted">Queda pendiente hasta que un supervisor la apruebe; el stock no cambia antes.</p>
+          <ProductPicker onPick={(i) => setWaste({ ...waste, variantId: i.variant.id })} />
+          {waste.variantId && (
+            <div className="row nowrap end-align">
+              <span className="grow"><b>{byId.get(waste.variantId)?.label}</b><small>Stock aquí: {stockOf(s, branchId, waste.variantId)}</small></span>
+              <input className="qty" inputMode="decimal" aria-label="Cantidad" value={waste.quantity} onChange={(e) => setWaste({ ...waste, quantity: e.target.value })} />
+              <select aria-label="Motivo" value={waste.reason} onChange={(e) => setWaste({ ...waste, reason: e.target.value })}>{REASONS.map((r) => <option key={r}>{r}</option>)}</select>
+            </div>
+          )}
+          <Notice message={loss.message} />
+          <button className="btn" disabled={loss.busy || !waste.variantId} onClick={() => loss.run(async () => {
+            const q = n(waste.quantity);
+            if (q <= 0) throw new Error('Indica la cantidad.');
+            const r = await submit('adjustment.request', { adjustmentId: crypto.randomUUID(), branchId, kind: 'WASTE', reason: waste.reason, items: [{ variantId: waste.variantId, delta: -q }] });
+            setWaste({ variantId: '', quantity: '1', reason: REASONS[0] });
+            return r.state === 'queued' ? 'Merma guardada; se enviará con conexión.' : 'Merma enviada al supervisor';
+          })}>Enviar merma</button>
+        </section>
+      )}
+    </Page>
+  );
+}

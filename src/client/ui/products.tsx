@@ -41,7 +41,7 @@ export const findByCode = (items: Item[], code: string) => {
 
 /** Búsqueda manual, lector físico (escribe y pulsa Enter) o cámara. */
 export function ProductPicker({ onPick, onlyActive = true, autoFocus = false }: { onPick: (item: Item) => void; onlyActive?: boolean; autoFocus?: boolean }) {
-  const { view, branchId } = useStore();
+  const { view, branchId, can } = useStore();
   const { items } = useItems();
   const [query, setQuery] = useState('');
   const [missing, setMissing] = useState('');
@@ -77,7 +77,7 @@ export function ProductPicker({ onPick, onlyActive = true, autoFocus = false }: 
             <li key={i.variant.id}>
               <button type="button" onClick={() => pick(i)}>
                 <span><b>{i.label}</b><small>{i.variant.sku}</small></span>
-                <span className="end"><b>S/ {i.variant.price.toFixed(2)}</b><small>Stock: {stockOf(view, branchId, i.variant.id)}</small></span>
+                <span className="end">{can('prices.view') && <b>S/ {i.variant.price.toFixed(2)}</b>}<small>Stock: {stockOf(view, branchId, i.variant.id)}</small></span>
               </button>
             </li>
           ))}

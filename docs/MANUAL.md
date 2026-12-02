@@ -92,3 +92,6 @@ Un equipo sin conexión se entera de una suspensión la próxima vez que se cone
 - **Precio por mayor / caja** (lo habilita el SuperAdmin): en la ficha del producto fija el precio por mayor y la cantidad mínima. En Vender elige *Menor* o *Mayor / caja*; «+ Caja» suma la cantidad mínima.
 - **Venta al crédito** (lo habilita el SuperAdmin): en el cobro elige *Crédito*, indica el cliente, la fecha de vencimiento y, si lo hay, lo entregado a cuenta. Los cobros se registran en *Cuentas por cobrar*; el efectivo entra a la caja abierta.
 - **Finanzas** e **Importaciones** aparecen solo si el SuperAdmin los activa. Importaciones aún no incluye funciones.
+- **Cupo de crédito:** en *Cuentas por cobrar* el administrador o supervisor fija el cupo de cada cliente (vacío = sin tope, 0 = sin crédito). Superarlo solo lo autoriza un supervisor. En el cobro puedes dividir el crédito en hasta 12 cuotas (cada 30 días).
+- **Importación:** la plantilla incluye `precio_mayor` y `cantidad_minima_mayor` si tu cuenta tiene el precio por mayor; los archivos anteriores siguen sirviendo.
+- **Reposición:** el reponedor usa *Reposición* para pedir a la bodega lo que está bajo su mínimo y reportar mermas; no ve precios ni costos.

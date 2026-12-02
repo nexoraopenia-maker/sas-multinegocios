@@ -1,9 +1,11 @@
+import { z } from 'zod';
 import { money, round2 } from '@/shared/money';
 import { audit } from '../audit';
 import { need, needBranch, needModule, type Ctx } from '../context';
 import { lock, withTenant } from '../db';
 import { AppError, conflict, notFound } from '../errors';
 import { receiptNumber } from '@/shared/codes';
+import { nextInstallment } from '@/shared/credit';
 import { todayISO, addDays } from '@/shared/stock';
 import type { Handler } from './types';
 
@@ -51,7 +53,7 @@ export async function financeSummary(ctx: Ctx, branchId?: string) {
     const byCustomer = new Map<string, number>();
     for (const r of open) {
       const bal = Number(r.balance);
-      const due = r.dueDate ? r.dueDate.toISOString().slice(0, 10) : null;
+      const due = nextInstallment({ principal: Number(r.principal), installments: r.installments, balance: bal, firstDue: r.dueDate ? r.dueDate.toISOString().slice(0, 10) : null }).due;
       const late = due && due < today ? Math.floor((Date.parse(today) - Date.parse(due)) / 86400_000) : 0;
       if (late <= 0) aging.current = round2(aging.current + bal);
       else if (late <= 30) aging.d1_30 = round2(aging.d1_30 + bal);
@@ -76,4 +78,19 @@ export async function importsStatus(ctx: Ctx) {
   need(ctx, 'imports.manage');
   needModule(ctx, 'imports');
   return { enabled: true, ready: false, message: 'El módulo está habilitado. Sus funciones (órdenes de importación, costos de aduana, DUA) aún no están implementadas.' };
+}
+
+export const creditLimitInput = z.object({ customerId: z.string(), creditLimit: z.number().min(0).max(10_000_000).multipleOf(0.01).nullable() });
+
+/** Fija o quita (null) el cupo de crédito de un cliente. Solo quien puede autorizar excesos. */
+export async function setCreditLimit(ctx: Ctx, input: z.infer<typeof creditLimitInput>) {
+  need(ctx, 'credit.override');
+  needModule(ctx, 'credit');
+  return withTenant(ctx.tenantId, async (tx) => {
+    const c = await tx.customer.findFirst({ where: { tenantId: ctx.tenantId, id: input.customerId } });
+    if (!c) throw notFound('Cliente');
+    await tx.customer.update({ where: { id: c.id }, data: { creditLimit: input.creditLimit } });
+    await audit(tx, ctx, 'credit.limit', 'Customer', c.id, { from: c.creditLimit === null ? null : Number(c.creditLimit), to: input.creditLimit, name: c.name });
+    return { customerId: c.id, creditLimit: input.creditLimit };
+  });
 }

@@ -8,6 +8,8 @@ import { saveProductTx, variantInput, productInput } from './catalog';
 import { stockIn } from './inventory-ops';
 
 export const IMPORT_COLUMNS = ['nombre', 'categoria', 'marca', 'sku', 'codigo_barras', 'precio', 'costo', 'stock_minimo', 'stock', 'lote', 'vence'] as const;
+/** Opcionales: las plantillas anteriores, sin estas columnas, siguen funcionando. Requieren el módulo `wholesale`. */
+export const WHOLESALE_COLUMNS = ['precio_mayor', 'cantidad_minima_mayor'] as const;
 const MAX_ROWS = 2000;
 
 export async function importTemplate(ctx: Ctx) {
@@ -16,7 +18,7 @@ export async function importTemplate(ctx: Ctx) {
   const attributeKeys = [...new Set(categories.flatMap((c) => (c.attributes as unknown as AttributeDef[]).map((a) => a.key)))];
   const wb = new ExcelJS.Workbook();
   const sheet = wb.addWorksheet('Productos');
-  const headers = [...IMPORT_COLUMNS, ...attributeKeys.map((k) => `attr:${k}`)];
+  const headers = [...IMPORT_COLUMNS, ...(ctx.features.modules.wholesale ? WHOLESALE_COLUMNS : []), ...attributeKeys.map((k) => `attr:${k}`)];
   sheet.addRow(headers).font = { bold: true };
   sheet.columns.forEach((c) => (c.width = 18));
   const help = wb.addWorksheet('Instrucciones');
@@ -25,6 +27,7 @@ export async function importTemplate(ctx: Ctx) {
     ['Filas con el mismo nombre y categoría forman un producto con variantes.'],
     ['Si sku o codigo_barras están vacíos, el sistema los genera.'],
     ['Si sku o codigo_barras ya existen, la fila suma stock a ese producto.'],
+    ['precio_mayor y cantidad_minima_mayor (opcionales, solo con el módulo de precio por mayor): precio unitario por mayor y desde cuántas unidades aplica. No cambian productos que ya existen.'],
     ['vence: formato AAAA-MM-DD (obligatorio con stock en categorías con vencimiento).'],
     [`Categorías: ${categories.map((c) => c.name).join(', ')}`],
   ].forEach((r) => help.addRow(r));
@@ -98,6 +101,13 @@ export async function importProducts(ctx: Ctx, input: { file: Buffer; filename: 
     return n;
   };
 
+  const wholesaleOf = (row: (typeof rows)[number]) => {
+    const price = num(row.get('precio_mayor'), 'precio_mayor');
+    const minQty = num(row.get('cantidad_minima_mayor'), 'cantidad_minima_mayor');
+    if (minQty !== undefined && price === undefined) throw new AppError(`Fila ${row.line}: cantidad_minima_mayor requiere precio_mayor`);
+    return price === undefined ? { price: undefined, minQty: undefined } : { price, minQty: minQty || 1 };
+  };
+
   try {
     await withTenant(ctx.tenantId, async (tx) => {
       await lock(tx, `catalog:${ctx.tenantId}`);
@@ -116,6 +126,7 @@ export async function importProducts(ctx: Ctx, input: { file: Buffer; filename: 
           const or = [...(row.get('sku') ? [{ sku: row.get('sku') }] : []), ...(row.get('codigo_barras') ? [{ barcode: row.get('codigo_barras') }] : [])];
           const existing = or.length ? await tx.variant.findFirst({ where: { tenantId: ctx.tenantId, OR: or }, include: { product: true } }) : null;
           if (existing) {
+            if (row.get('precio_mayor') || row.get('cantidad_minima_mayor')) throw new AppError('El código ya existe: el precio por mayor se cambia desde la ficha del producto');
             if (!quantity) throw new AppError('El código ya existe y la fila no trae stock que sumar');
             if (existing.product.tracksExpiry && !expiresAt) throw new AppError('Este producto requiere fecha de vencimiento');
             stockItems.push({ variantId: existing.id, quantity, unitCost: num(row.get('costo'), 'costo'), lotCode: row.get('lote') || undefined, expiresAt: expiresAt || undefined });
@@ -147,6 +158,7 @@ export async function importProducts(ctx: Ctx, input: { file: Buffer; filename: 
               if (price === undefined) throw new AppError(`Fila ${row.line}: falta el precio`);
               return variantInput.parse({
                 sku: row.get('sku'), barcode: row.get('codigo_barras'), attributes: attrs(row, true), price,
+                wholesalePrice: wholesaleOf(row).price, wholesaleMinQty: wholesaleOf(row).minQty,
                 cost: num(row.get('costo'), 'costo'), minStock: num(row.get('stock_minimo'), 'stock_minimo') ?? 0,
                 initialStock: num(row.get('stock'), 'stock'), lotCode: row.get('lote') || undefined, expiresAt: row.get('vence') || undefined,
               });

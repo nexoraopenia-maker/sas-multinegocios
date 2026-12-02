@@ -25,7 +25,7 @@ export const payloads = {
     /** Comprobante electrónico pedido. Sin él, la venta es un comprobante interno. */
     fiscalDoc: z.enum(['BOLETA', 'FACTURA']).nullish(),
     /** Venta al crédito: lo no cobrado en `payments` queda como cuenta por cobrar del cliente. Requiere el módulo `credit`. */
-    credit: z.object({ dueDate: z.string().date().nullish() }).nullish(),
+    credit: z.object({ dueDate: z.string().date().nullish(), installments: z.number().int().min(1).max(12).default(1) }).nullish(),
     items: z.array(z.object({ variantId: ref, quantity: qty, unitPrice: amount, discount: amount.default(0), lotId: ref.nullish() })).min(1).max(200),
     payments: z.array(z.object({ method: paymentMethod, amount, reference: text.default('') })).max(10),
   }),

@@ -37,7 +37,8 @@ export function applyPending(base: Snapshot, items: OutboxItem[]): Snapshot {
           const paid = p.payments.reduce((sum, x) => sum + x.amount, 0);
           s.receivables.unshift({
             id: `local:${p.saleId}`, saleId: p.saleId, receipt: `${p.series}-${String(p.number).padStart(6, '0')}`, customerId,
-            customerName: s.customers.find((c) => c.id === customerId)?.name ?? '', branchId: p.branchId, total, balance: Math.round((total - paid) * 100) / 100, dueDate: p.credit.dueDate ?? null,
+            customerName: s.customers.find((c) => c.id === customerId)?.name ?? '', branchId: p.branchId, total, principal: Math.round((total - paid) * 100) / 100, balance: Math.round((total - paid) * 100) / 100,
+            dueDate: p.credit.dueDate ?? null, installments: p.credit.installments,
           });
         }
         break;

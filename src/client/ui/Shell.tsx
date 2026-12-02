@@ -16,6 +16,7 @@ const NAV: NavItem[] = [
   { href: '/app/inventario', label: 'Inventario', icon: '📦', show: ['catalog.view'] },
   { href: '/app/ingreso', label: 'Ingreso', icon: '📥', show: ['stock.in'], module: 'stockIn' },
   { href: '/app/ajustes', label: 'Ajustes y conteo', icon: '⚖️', show: ['stock.adjust.request', 'stock.adjust.approve'], module: 'adjustments' },
+  { href: '/app/reposicion', label: 'Reposición', icon: '🧺', show: ['transfer.request', 'stock.adjust.request'] },
   { href: '/app/traslados', label: 'Traslados', icon: '🚚', show: ['transfer.request', 'transfer.approve', 'transfer.operate'], feature: 'multiBranch' },
   { href: '/app/kardex', label: 'Kárdex', icon: '📒', show: ['catalog.view'], module: 'kardex' },
   { href: '/app/etiquetas', label: 'Etiquetas', icon: '🏷️', show: ['catalog.manage'] },

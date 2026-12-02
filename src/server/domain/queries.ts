@@ -27,7 +27,9 @@ export async function buildSnapshot(ctx: Ctx, branchId: string, deviceKey: strin
   need(ctx, 'catalog.view');
   needBranch(ctx, branchId);
   const seeCost = ctx.permissions.has('cost.view');
-  const wholesale = ctx.features.modules.wholesale;
+  const wholesale = ctx.features.modules.wholesale && ctx.permissions.has('prices.view');
+  const seePrices = ctx.permissions.has('prices.view');
+  const creditOn = ctx.features.modules.credit;
   return withTenant(ctx.tenantId, async (tx) => {
     const tenantId = ctx.tenantId;
     const settings = await readSettings(tx, ctx);
@@ -59,11 +61,11 @@ export async function buildSnapshot(ctx: Ctx, branchId: string, deviceKey: strin
       branches: branches.map((b) => ({ id: b.id, code: b.code, name: b.name, address: b.address, active: b.active })),
       categories: categories.map((c) => ({ id: c.id, name: c.name, tracksExpiry: c.tracksExpiry, attributes: c.attributes as unknown as AttributeDef[] })),
       products: products.map((p) => ({ id: p.id, categoryId: p.categoryId, name: p.name, brand: p.brand, description: p.description, tracksExpiry: p.tracksExpiry, attributes: p.attributes as AttributeValues, active: p.active })),
-      variants: variants.map((v) => ({ id: v.id, productId: v.productId, sku: v.sku, barcode: v.barcode, attributes: v.attributes as AttributeValues, price: Number(v.price), wholesalePrice: wholesale && v.wholesalePrice != null ? Number(v.wholesalePrice) : null, wholesaleMinQty: wholesale && v.wholesalePrice != null ? Number(v.wholesaleMinQty ?? 1) : null, cost: seeCost ? Number(v.cost) : null, minStock: Number(v.minStock), active: v.active })),
+      variants: variants.map((v) => ({ id: v.id, productId: v.productId, sku: v.sku, barcode: v.barcode, attributes: v.attributes as AttributeValues, price: seePrices ? Number(v.price) : 0, wholesalePrice: wholesale && v.wholesalePrice != null ? Number(v.wholesalePrice) : null, wholesaleMinQty: wholesale && v.wholesalePrice != null ? Number(v.wholesaleMinQty ?? 1) : null, cost: seeCost ? Number(v.cost) : null, minStock: Number(v.minStock), active: v.active })),
       lots: lots.map((l) => ({ id: l.id, variantId: l.variantId, code: l.code, expiresAt: day(l.expiresAt) })),
       balances: balances.map((b) => ({ branchId: b.branchId, variantId: b.variantId, lotId: b.lotKey || null, quantity: Number(b.quantity) })),
       receivables,
-      customers: customers.map((c) => ({ id: c.id, name: c.name, docNumber: c.docNumber, phone: c.phone, email: c.email })),
+      customers: customers.map((c) => ({ id: c.id, name: c.name, docNumber: c.docNumber, phone: c.phone, email: c.email, ...(creditOn ? { creditLimit: c.creditLimit === null ? null : Number(c.creditLimit) } : {}) })),
       cashSession: cash ? { id: cash.id, branchId: cash.branchId, deviceKey: cash.deviceKey, userId: cash.userId, openedAt: cash.openedAt.toISOString(), openingAmount: Number(cash.openingAmount) } : null,
       transfers: transfers.map((t) => ({
         id: t.id, fromBranchId: t.fromBranchId, toBranchId: t.toBranchId, status: t.status, notes: t.notes, requestedAt: t.requestedAt.toISOString(),
@@ -226,7 +228,8 @@ export async function openReceivables(tx: Tx, ctx: Ctx, branchIds: string[]): Pr
     const sale = sales.find((x) => x.id === r.saleId);
     return {
       id: r.id, saleId: r.saleId, receipt: sale ? `${sale.series}-${String(sale.number).padStart(6, '0')}` : '', customerId: r.customerId,
-      customerName: customers.find((c) => c.id === r.customerId)?.name ?? '', branchId: r.branchId, total: Number(r.total), balance: Number(r.balance), dueDate: day(r.dueDate),
+      customerName: customers.find((c) => c.id === r.customerId)?.name ?? '', branchId: r.branchId, total: Number(r.total), principal: Number(r.principal), balance: Number(r.balance),
+      dueDate: day(r.dueDate), installments: r.installments,
     };
   });
 }

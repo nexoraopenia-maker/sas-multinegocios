@@ -141,6 +141,10 @@ export async function saveProductTx(tx: Tx, ctx: Ctx, input: ProductInput) {
       ? await tx.variant.update({ where: { id: current.id }, data: row })
       : await tx.variant.create({ data: { ...row, tenantId: ctx.tenantId, productId: product.id } });
     ids.push(saved.id);
+    if (wholesaleChanged) {
+      await tx.wholesalePriceHistory.create({ data: { tenantId: ctx.tenantId, variantId: saved.id, price: wholesale.wholesalePrice, minQty: wholesale.wholesaleMinQty, changedBy: ctx.userId } });
+      await audit(tx, ctx, 'wholesale.change', 'Variant', saved.id, { from: current?.wholesalePrice == null ? null : Number(current.wholesalePrice), to: wholesale.wholesalePrice, minQty: wholesale.wholesaleMinQty, sku });
+    }
     if (!current || priceChanged) {
       await tx.priceHistory.create({ data: { tenantId: ctx.tenantId, variantId: saved.id, price: v.price, changedBy: ctx.userId } });
     }
