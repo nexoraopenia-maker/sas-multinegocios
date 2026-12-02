@@ -10,6 +10,7 @@ import { audit } from '../audit';
 import { need, needBranch, needModule, type Ctx } from '../context';
 import { lock } from '../db';
 import { AppError, conflict, notFound } from '../errors';
+import { createSchedule, customerOverdue } from './credit';
 import { loadFiscalFacts } from './fiscal';
 import { addMovements, allocateOut, assertLot, getVariants, notice, type MovementInput } from './stock';
 import type { Handler } from './types';
@@ -148,13 +149,26 @@ export const createSale: Handler<'sale.create'> = async (tx, ctx, p, meta) => {
       }
     }
   }
+  let creditWarning = '';
   if (p.credit && customerId) {
-    await tx.receivable.create({
+    // Mora: con cuotas vencidas se avisa (WARN) o se exige autorización (BLOCK).
+    const late = await customerOverdue(tx, ctx, customerId);
+    if (late.count > 0) {
+      const who = (await tx.customer.findFirstOrThrow({ where: { tenantId: ctx.tenantId, id: customerId } })).name;
+      const detail = `${who} tiene ${late.count} cuota(s) vencida(s) por ${money(late.amount)}`;
+      if (settings.creditOverdueMode === 'BLOCK' && !ctx.permissions.has('credit.override')) {
+        throw new AppError(`${detail}. Las ventas al crédito están bloqueadas hasta que pague: pide autorización a un supervisor.`, 403, 'CREDIT_OVERDUE');
+      }
+      creditWarning = `${detail}.`;
+      await notice(tx, ctx.tenantId, 'CREDIT_OVERDUE', `Venta ${receiptNumber(p.series, p.number)} al crédito a un cliente con mora. ${detail}.${settings.creditOverdueMode === 'BLOCK' ? ' Autorizada.' : ''}`, p.branchId, { saleId: p.saleId });
+    }
+    const created = await tx.receivable.create({
       data: {
         tenantId: ctx.tenantId, saleId: p.saleId, customerId, branchId: p.branchId, total: totals.total, principal: creditBalance, balance: creditBalance,
         installments: p.credit.installments, dueDate: p.credit.dueDate ? new Date(`${p.credit.dueDate}T00:00:00Z`) : null,
       },
     });
+    await createSchedule(tx, ctx, created.id, creditBalance, p.credit.installments, p.credit.dueDate ?? null);
   }
 
   if (reviews.length) {
@@ -181,7 +195,7 @@ export const createSale: Handler<'sale.create'> = async (tx, ctx, p, meta) => {
       fiscal = 'QUEUED';
     }
   }
-  return { saleId: p.saleId, receipt: receiptNumber(p.series, p.number), total: totals.total, fiscal, fiscalReason, creditBalance };
+  return { saleId: p.saleId, receipt: receiptNumber(p.series, p.number), total: totals.total, fiscal, fiscalReason, creditBalance, creditWarning };
 };
 
 async function openSession(tx: Parameters<Handler<'sale.void'>>[0], ctx: Ctx, id: string | null | undefined, branchId: string) {

@@ -16,6 +16,7 @@ export const MODULE_DEFS = {
   credit: { label: 'Ventas al crédito y cuentas por cobrar', hint: 'Venta con saldo pendiente por cliente, abonos y vencimientos', on: false },
   finance: { label: 'Finanzas / ERP', hint: 'Resumen financiero: cuentas por cobrar, antigüedad de deuda y cobranza', on: false },
   imports: { label: 'Importaciones / Aduanas', hint: 'Módulo de importaciones (en preparación): solo se habilita su acceso', on: false },
+  restock: { label: 'Reposición a góndola (sede única)', hint: 'Checklist de reposición al piso de venta sin necesidad de una segunda sucursal', on: false },
   purchaseScan: { label: 'Escaneo de comprobantes con IA', hint: 'Requiere también el agente de IA activo y su precio configurado', on: false },
 } as const satisfies Record<string, { label: string; hint: string; on: boolean }>;
 

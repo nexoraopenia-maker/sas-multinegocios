@@ -178,3 +178,21 @@ export async function saveProduct(ctx: Ctx, input: ProductInput) {
     return saveProductTx(tx, ctx, input);
   }, { timeout: 60_000 });
 }
+
+/**
+ * Cambia el precio por mayor de una variante existente (carga masiva). Exige el módulo `wholesale` y `prices.manage`;
+ * registra historial y auditoría solo si algo cambió. Devuelve si hubo cambio.
+ */
+export async function updateWholesaleTx(tx: Tx, ctx: Ctx, variantId: string, price: number | null, minQty: number | null): Promise<'updated' | 'unchanged'> {
+  needModule(ctx, 'wholesale');
+  need(ctx, 'prices.manage');
+  const v = await tx.variant.findFirst({ where: { tenantId: ctx.tenantId, id: variantId } });
+  if (!v) throw notFound('Variante');
+  const next = price ? { wholesalePrice: price, wholesaleMinQty: minQty ?? 1 } : { wholesalePrice: null, wholesaleMinQty: null };
+  if (next.wholesalePrice !== null && next.wholesalePrice > Number(v.price)) throw new AppError('El precio por mayor no puede superar el precio unitario');
+  if (Number(v.wholesalePrice ?? 0) === Number(next.wholesalePrice ?? 0) && Number(v.wholesaleMinQty ?? 0) === Number(next.wholesaleMinQty ?? 0)) return 'unchanged';
+  await tx.variant.update({ where: { id: v.id }, data: next });
+  await tx.wholesalePriceHistory.create({ data: { tenantId: ctx.tenantId, variantId: v.id, price: next.wholesalePrice, minQty: next.wholesaleMinQty, changedBy: ctx.userId } });
+  await audit(tx, ctx, 'wholesale.change', 'Variant', v.id, { from: v.wholesalePrice === null ? null : Number(v.wholesalePrice), to: next.wholesalePrice, minQty: next.wholesaleMinQty, sku: v.sku, source: 'import' });
+  return 'updated';
+}

@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { useStore } from '@/client/store';
 import { Empty, Field, Modal, Notice, Page, useAction } from '@/client/ui/kit';
 import { api } from '@/client/api';
-import { creditAvailable, nextInstallment } from '@/shared/credit';
+import { allocateFifo, creditAvailable, INSTALLMENT_LABELS, installmentState, nextDueInstallment, overdueSummary, remaining } from '@/shared/credit';
 import { money, round2 } from '@/shared/money';
 import { PAYMENT_LABELS } from '@/shared/operations';
 import type { ReceivableDto } from '@/shared/snapshot';
@@ -21,8 +21,7 @@ export default function Credits() {
   const { busy, message, setMessage, run } = useAction();
   const today = todayISO();
   const total = round2(rows.reduce((sum, r) => sum + r.balance, 0));
-  const next = (r: ReceivableDto) => nextInstallment({ principal: r.principal, installments: r.installments, balance: r.balance, firstDue: r.dueDate });
-  const overdue = rows.filter((r) => { const d = next(r).due; return d && d < today; });
+  const overdue = rows.filter((r) => overdueSummary(r.schedule, today).count > 0);
   const [limit, setLimit] = useState({ customerId: '', amount: '' });
   const owedBy = (id: string) => round2(rows.filter((r) => r.customerId === id).reduce((sum, r) => sum + r.balance, 0));
 
@@ -37,12 +36,13 @@ export default function Credits() {
       </div>
       <Notice message={message} />
       {rows.map((r) => {
-        const nx = next(r);
-        const late = !!nx.due && nx.due < today;
+        const nx = nextDueInstallment(r.schedule);
+        const late = overdueSummary(r.schedule, today).count > 0;
         return (
           <div key={r.id} className="card row between">
             <span className="grow"><b>{r.customerName || 'Cliente'}</b> <span className="tag">{r.receipt}</span>{late && <span className="tag danger">Vencida</span>}
-              <small>Total {money(r.total)} · {r.installments > 1 ? `cuota ${nx.index} de ${r.installments} (${money(nx.amount)}) vence ${nx.due ?? 'sin fecha'}` : `vence ${nx.due ?? 'sin fecha'}`}</small></span>
+              <small>Total {money(r.total)} · próxima: {nx ? `cuota ${nx.number} de ${r.schedule.length}, ${money(remaining(nx))}, vence ${nx.dueDate ?? 'sin fecha'}` : '—'}</small>
+              <span className="row">{r.schedule.map((i) => { const st = installmentState(i, today); return <span key={i.number} className={`tag ${st === 'PAID' ? 'ok' : st === 'OVERDUE' ? 'danger' : st === 'PARTIAL' ? 'warn' : ''}`}>{i.number}: {INSTALLMENT_LABELS[st]}{st === 'PARTIAL' || st === 'OVERDUE' ? ` ${money(remaining(i))}` : ''}</span>; })}</span></span>
             <b>{money(r.balance)}</b>
             {can('credit.collect') && <button className="btn primary" onClick={() => open(r)}>Cobrar</button>}
           </div>
@@ -70,6 +70,7 @@ export default function Credits() {
           <p>Comprobante {paying.receipt} · saldo <b>{money(paying.balance)}</b></p>
           <Field label="Medio"><select value={form.method} onChange={(e) => setForm({ ...form, method: e.target.value as (typeof METHODS)[number] })}>{METHODS.map((m) => <option key={m} value={m}>{PAYMENT_LABELS[m]}</option>)}</select></Field>
           <Field label="Monto"><input inputMode="decimal" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} /></Field>
+          {n(form.amount) > 0 && <p className="muted">Se aplica a las cuotas más antiguas primero: {allocateFifo(paying.schedule, round2(n(form.amount))).allocations.map((a) => `cuota ${a.number} (${money(a.amount)})`).join(', ') || '—'}</p>}
           {form.method !== 'CASH' && <Field label="N.º operación"><input value={form.reference} onChange={(e) => setForm({ ...form, reference: e.target.value })} /></Field>}
           {form.method === 'CASH' && s.cashSession === null && <p className="msg info">Para recibir efectivo abre la caja primero.</p>}
           <Notice message={message} />

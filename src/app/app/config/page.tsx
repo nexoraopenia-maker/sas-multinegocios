@@ -63,6 +63,16 @@ function BusinessForm({ initial }: { initial: SettingsDto }) {
         <Field label="Descuento máximo del vendedor (%)"><input type="number" min={0} max={100} step="0.5" value={f.maxSellerDiscountPct} onChange={(e) => setF({ ...f, maxSellerDiscountPct: Number(e.target.value) })} /></Field>
         <Field label="Avisar vencimiento con (días)"><input type="number" min={1} max={365} value={f.expiryDaysAhead} onChange={(e) => setF({ ...f, expiryDaysAhead: Number(e.target.value) })} /></Field>
       </div>
+      {user.features.modules.credit && (
+        <div className="card stack"><h2>Crédito</h2>
+          <Field label="Cliente con cuotas vencidas" hint="Con bloqueo, solo un administrador o supervisor puede autorizar una nueva venta al crédito">
+            <select value={f.creditOverdueMode} onChange={(e) => setF({ ...f, creditOverdueMode: e.target.value as 'WARN' | 'BLOCK' })}>
+              <option value="WARN">Avisar y permitir la venta (recomendado)</option>
+              <option value="BLOCK">Bloquear nuevas ventas al crédito</option>
+            </select>
+          </Field>
+        </div>
+      )}
       <div className="card stack"><h2>Alertas del panel</h2>
         {toggle('alertExpiredEnabled', 'Productos vencidos', user.features.alertExpiry)}
         {toggle('alertExpiringEnabled', 'Productos por vencer', user.features.alertExpiry)}

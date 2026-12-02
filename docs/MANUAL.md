@@ -95,3 +95,6 @@ Un equipo sin conexión se entera de una suspensión la próxima vez que se cone
 - **Cupo de crédito:** en *Cuentas por cobrar* el administrador o supervisor fija el cupo de cada cliente (vacío = sin tope, 0 = sin crédito). Superarlo solo lo autoriza un supervisor. En el cobro puedes dividir el crédito en hasta 12 cuotas (cada 30 días).
 - **Importación:** la plantilla incluye `precio_mayor` y `cantidad_minima_mayor` si tu cuenta tiene el precio por mayor; los archivos anteriores siguen sirviendo.
 - **Reposición:** el reponedor usa *Reposición* para pedir a la bodega lo que está bajo su mínimo y reportar mermas; no ve precios ni costos.
+- **Mora y abonos:** en Configuración → Crédito eliges si un cliente con cuotas vencidas solo genera un aviso o si se bloquean sus nuevas ventas al crédito (un supervisor puede autorizar). Cada abono paga primero la cuota más antigua; verás cada cuota como pagada, parcial, vencida o pendiente.
+- **Importación de precios por mayor:** con un SKU o código existente, `precio_mayor` y `cantidad_minima_mayor` actualizan el precio de ese producto; la vista previa te dice cuántos productos se crean y cuántos precios cambian antes de guardar.
+- **Reposición con una sola sucursal:** si el SuperAdmin habilita la reposición a góndola, el reponedor marca en un checklist lo que repuso al piso de venta; queda registrado sin mover stock.

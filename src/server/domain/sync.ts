@@ -10,6 +10,7 @@ import { payCredit } from './credit';
 import { cashMovement, closeCash, openCash } from './cash';
 import { requestAdjustment, reviewAdjustment, stockIn } from './inventory-ops';
 import { createSale, returnSale, voidSale } from './sales';
+import { logRestock } from './restock';
 import { notice } from './stock';
 import { cancelTransfer, receiveTransfer, requestTransfer, reviewTransfer, shipTransfer } from './transfers';
 import type { Handler } from './types';
@@ -17,6 +18,7 @@ import type { Handler } from './types';
 const registry: { [T in OperationType]: { permission: Permission; module?: ModuleKey; run: Handler<T> } } = {
   'sale.create': { permission: 'pos.sell', module: 'pos', run: createSale },
   'credit.pay': { permission: 'credit.collect', module: 'credit', run: payCredit },
+  'restock.log': { permission: 'restock.log', module: 'restock', run: logRestock },
   'sale.void': { permission: 'sale.void', module: 'pos', run: voidSale },
   'sale.return': { permission: 'sale.return', module: 'pos', run: returnSale },
   'stock.in': { permission: 'stock.in', module: 'stockIn', run: stockIn },

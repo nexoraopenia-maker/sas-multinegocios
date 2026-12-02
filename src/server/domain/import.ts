@@ -4,7 +4,7 @@ import type { AttributeDef } from '@/shared/attributes';
 import { need, needBranch, type Ctx } from '../context';
 import { lock, withTenant } from '../db';
 import { AppError } from '../errors';
-import { saveProductTx, variantInput, productInput } from './catalog';
+import { saveProductTx, updateWholesaleTx, variantInput, productInput } from './catalog';
 import { stockIn } from './inventory-ops';
 
 export const IMPORT_COLUMNS = ['nombre', 'categoria', 'marca', 'sku', 'codigo_barras', 'precio', 'costo', 'stock_minimo', 'stock', 'lote', 'vence'] as const;
@@ -27,7 +27,8 @@ export async function importTemplate(ctx: Ctx) {
     ['Filas con el mismo nombre y categoría forman un producto con variantes.'],
     ['Si sku o codigo_barras están vacíos, el sistema los genera.'],
     ['Si sku o codigo_barras ya existen, la fila suma stock a ese producto.'],
-    ['precio_mayor y cantidad_minima_mayor (opcionales, solo con el módulo de precio por mayor): precio unitario por mayor y desde cuántas unidades aplica. No cambian productos que ya existen.'],
+    ['precio_mayor y cantidad_minima_mayor (opcionales, solo con el módulo de precio por mayor): precio unitario por mayor y desde cuántas unidades aplica.'],
+    ['Con un sku o codigo_barras que ya existe, estas dos columnas ACTUALIZAN el precio por mayor de ese producto (queda en el historial); el precio unitario no cambia. precio_mayor vacío con cantidad_minima_mayor es un error.'],
     ['vence: formato AAAA-MM-DD (obligatorio con stock en categorías con vencimiento).'],
     [`Categorías: ${categories.map((c) => c.name).join(', ')}`],
   ].forEach((r) => help.addRow(r));
@@ -77,7 +78,7 @@ async function readRows(file: Buffer, filename: string): Promise<string[][]> {
   return rows;
 }
 
-export interface ImportReport { ok: boolean; rows: number; newProducts: number; newVariants: number; stockLines: number; errors: { row: number; message: string }[] }
+export interface ImportReport { ok: boolean; rows: number; newProducts: number; newVariants: number; stockLines: number; /** Productos existentes cuyo precio por mayor cambió. */ wholesaleUpdated: number; /** Existentes con el mismo precio por mayor (sin cambio). */ wholesaleUnchanged: number; errors: { row: number; message: string }[] }
 
 class Rollback extends Error {}
 
@@ -93,7 +94,7 @@ export async function importProducts(ctx: Ctx, input: { file: Buffer; filename: 
   if (!rows.length) throw new AppError('El archivo no tiene filas');
   if (rows.length > MAX_ROWS) throw new AppError(`Máximo ${MAX_ROWS} filas por archivo`);
 
-  const report: ImportReport = { ok: false, rows: rows.length, newProducts: 0, newVariants: 0, stockLines: 0, errors: [] };
+  const report: ImportReport = { ok: false, rows: rows.length, newProducts: 0, newVariants: 0, stockLines: 0, wholesaleUpdated: 0, wholesaleUnchanged: 0, errors: [] };
   const num = (text: string, field: string) => {
     if (!text) return undefined;
     const n = Number(text.replace(',', '.'));
@@ -126,7 +127,14 @@ export async function importProducts(ctx: Ctx, input: { file: Buffer; filename: 
           const or = [...(row.get('sku') ? [{ sku: row.get('sku') }] : []), ...(row.get('codigo_barras') ? [{ barcode: row.get('codigo_barras') }] : [])];
           const existing = or.length ? await tx.variant.findFirst({ where: { tenantId: ctx.tenantId, OR: or }, include: { product: true } }) : null;
           if (existing) {
-            if (row.get('precio_mayor') || row.get('cantidad_minima_mayor')) throw new AppError('El código ya existe: el precio por mayor se cambia desde la ficha del producto');
+            const hasWholesale = !!(row.get('precio_mayor') || row.get('cantidad_minima_mayor'));
+            if (hasWholesale) {
+              // Producto existente: se actualiza solo el precio por mayor (el precio unitario no cambia por esta vía).
+              const w = wholesaleOf(row);
+              const result = await updateWholesaleTx(tx, ctx, existing.id, w.price ?? null, w.minQty ?? null);
+              if (result === 'updated') report.wholesaleUpdated++; else report.wholesaleUnchanged++;
+              if (!quantity) continue;
+            }
             if (!quantity) throw new AppError('El código ya existe y la fila no trae stock que sumar');
             if (existing.product.tracksExpiry && !expiresAt) throw new AppError('Este producto requiere fecha de vencimiento');
             stockItems.push({ variantId: existing.id, quantity, unitCost: num(row.get('costo'), 'costo'), lotCode: row.get('lote') || undefined, expiresAt: expiresAt || undefined });

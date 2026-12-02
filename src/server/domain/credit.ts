@@ -2,12 +2,45 @@ import { z } from 'zod';
 import { money, round2 } from '@/shared/money';
 import { audit } from '../audit';
 import { need, needBranch, needModule, type Ctx } from '../context';
-import { lock, withTenant } from '../db';
+import { lock, withTenant, type Tx } from '../db';
 import { AppError, conflict, notFound } from '../errors';
 import { receiptNumber } from '@/shared/codes';
-import { nextInstallment } from '@/shared/credit';
+import { allocateFifo, installmentState, overdueSummary, remaining, splitInstallments, type Installment } from '@/shared/credit';
 import { todayISO, addDays } from '@/shared/stock';
 import type { Handler } from './types';
+
+const day = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
+
+/** Crea las cuotas de una cuenta nueva. */
+export async function createSchedule(tx: Tx, ctx: Ctx, receivableId: string, principal: number, count: number, firstDue: string | null) {
+  const rows = splitInstallments(principal, count, firstDue);
+  await tx.receivableInstallment.createMany({
+    data: rows.map((i) => ({ tenantId: ctx.tenantId, receivableId, number: i.number, dueDate: i.dueDate ? new Date(`${i.dueDate}T00:00:00Z`) : null, amount: i.amount })),
+  });
+  return rows;
+}
+
+/** Cronogramas de varias cuentas, por id de cuenta. */
+export async function loadSchedules(tx: Tx, ctx: Ctx, receivableIds: string[]) {
+  const rows = await tx.receivableInstallment.findMany({ where: { tenantId: ctx.tenantId, receivableId: { in: receivableIds } }, orderBy: { number: 'asc' } });
+  const out = new Map<string, (Installment & { id: string })[]>();
+  for (const r of rows) {
+    const list = out.get(r.receivableId) ?? [];
+    list.push({ id: r.id, number: r.number, dueDate: day(r.dueDate), amount: Number(r.amount), paid: Number(r.paid) });
+    out.set(r.receivableId, list);
+  }
+  return out;
+}
+
+/** Cuotas vencidas y con saldo de un cliente, sumando todas sus cuentas abiertas. */
+export async function customerOverdue(tx: Tx, ctx: Ctx, customerId: string, today = todayISO()) {
+  const open = await tx.receivable.findMany({ where: { tenantId: ctx.tenantId, customerId, status: 'OPEN' }, select: { id: true } });
+  const schedules = await loadSchedules(tx, ctx, open.map((r) => r.id));
+  return [...schedules.values()].reduce((acc, sch) => {
+    const o = overdueSummary(sch, today);
+    return { count: acc.count + o.count, amount: round2(acc.amount + o.amount) };
+  }, { count: 0, amount: 0 });
+}
 
 /** Abono a una cuenta por cobrar. El efectivo entra a la caja abierta, así que cuadra en el cierre. */
 export const payCredit: Handler<'credit.pay'> = async (tx, ctx, p, meta) => {
@@ -34,10 +67,17 @@ export const payCredit: Handler<'credit.pay'> = async (tx, ctx, p, meta) => {
       cashSessionId, collection: true, occurredAt: meta.time,
     },
   });
+  // Se asigna a las cuotas pendientes más antiguas primero.
+  const schedule = (await loadSchedules(tx, ctx, [owed.id])).get(owed.id) ?? [];
+  const { allocations } = allocateFifo(schedule, p.amount);
+  for (const a of allocations) {
+    const row = schedule.find((i) => i.number === a.number)!;
+    await tx.receivableInstallment.update({ where: { id: row.id }, data: { paid: { increment: a.amount } } });
+  }
   const left = round2(balance - p.amount);
   await tx.receivable.update({ where: { id: owed.id }, data: { balance: left, status: left <= 0.004 ? 'PAID' : 'OPEN' } });
-  await audit(tx, ctx, 'credit.pay', 'Receivable', owed.id, { amount: p.amount, method: p.method, balance: left, receipt: receiptNumber(sale.series, sale.number) });
-  return { receivableId: owed.id, balance: left, status: left <= 0.004 ? 'PAID' : 'OPEN' };
+  await audit(tx, ctx, 'credit.pay', 'Receivable', owed.id, { amount: p.amount, method: p.method, balance: left, receipt: receiptNumber(sale.series, sale.number), allocations });
+  return { receivableId: owed.id, balance: left, status: left <= 0.004 ? 'PAID' : 'OPEN', allocations };
 };
 
 /** Resumen financiero (módulo Finanzas): deuda por cobrar, antigüedad y cobranza reciente. Solo lectura. */
@@ -51,15 +91,19 @@ export async function financeSummary(ctx: Ctx, branchId?: string) {
     const customers = await tx.customer.findMany({ where: { tenantId: ctx.tenantId, id: { in: open.map((r) => r.customerId) } }, select: { id: true, name: true } });
     const aging = { current: 0, d1_30: 0, d31_60: 0, d61plus: 0 };
     const byCustomer = new Map<string, number>();
+    const schedules = await loadSchedules(tx, ctx, open.map((r) => r.id));
     for (const r of open) {
-      const bal = Number(r.balance);
-      const due = nextInstallment({ principal: Number(r.principal), installments: r.installments, balance: bal, firstDue: r.dueDate ? r.dueDate.toISOString().slice(0, 10) : null }).due;
-      const late = due && due < today ? Math.floor((Date.parse(today) - Date.parse(due)) / 86400_000) : 0;
-      if (late <= 0) aging.current = round2(aging.current + bal);
-      else if (late <= 30) aging.d1_30 = round2(aging.d1_30 + bal);
-      else if (late <= 60) aging.d31_60 = round2(aging.d31_60 + bal);
-      else aging.d61plus = round2(aging.d61plus + bal);
-      byCustomer.set(r.customerId, round2((byCustomer.get(r.customerId) ?? 0) + bal));
+      byCustomer.set(r.customerId, round2((byCustomer.get(r.customerId) ?? 0) + Number(r.balance)));
+      // La antigüedad se mide por cuota: cada cuota con saldo cae en su tramo.
+      for (const i of schedules.get(r.id) ?? []) {
+        const owedNow = remaining(i);
+        if (owedNow <= 0.004) continue;
+        const late = i.dueDate && installmentState(i, today) === 'OVERDUE' ? Math.floor((Date.parse(today) - Date.parse(i.dueDate)) / 86400_000) : 0;
+        if (late <= 0) aging.current = round2(aging.current + owedNow);
+        else if (late <= 30) aging.d1_30 = round2(aging.d1_30 + owedNow);
+        else if (late <= 60) aging.d31_60 = round2(aging.d31_60 + owedNow);
+        else aging.d61plus = round2(aging.d61plus + owedNow);
+      }
     }
     const since = new Date(`${addDays(today, -30)}T00:00:00-05:00`);
     const collected = await tx.payment.aggregate({

@@ -32,6 +32,10 @@ export const payloads = {
   'credit.pay': z.object({
     paymentId: id, saleId: ref, method: paymentMethod.exclude(['VOUCHER']), amount: amount.positive(), reference: text.default(''), cashSessionId: id.nullish(),
   }),
+  'restock.log': z.object({
+    restockId: id, branchId: ref, note: text.default(''),
+    items: z.array(z.object({ variantId: ref, quantity: qty })).min(1).max(200),
+  }),
   'sale.void': z.object({ saleId: ref, reason, cashSessionId: id.nullish() }),
   'sale.return': z.object({
     returnId: id, saleId: ref, reason, refundMethod: paymentMethod, cashSessionId: id.nullish(),
@@ -81,7 +85,7 @@ export const operationSchema = z.object({
 export type Operation = z.infer<typeof operationSchema>;
 
 export const OPERATION_LABELS: Record<OperationType, string> = {
-  'sale.create': 'Venta', 'sale.void': 'Anulación', 'credit.pay': 'Cobro de crédito', 'sale.return': 'Devolución', 'stock.in': 'Ingreso de mercadería',
+  'sale.create': 'Venta', 'sale.void': 'Anulación', 'credit.pay': 'Cobro de crédito', 'restock.log': 'Reposición a góndola', 'sale.return': 'Devolución', 'stock.in': 'Ingreso de mercadería',
   'adjustment.request': 'Solicitud de ajuste', 'adjustment.review': 'Revisión de ajuste',
   'transfer.request': 'Solicitud de traslado', 'transfer.review': 'Aprobación de traslado', 'transfer.cancel': 'Cancelación de traslado',
   'transfer.ship': 'Envío de traslado', 'transfer.receive': 'Recepción de traslado',

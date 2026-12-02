@@ -3,13 +3,14 @@ import { round3 } from '@/shared/money';
 import type { Payload } from '@/shared/operations';
 import type { Snapshot } from '@/shared/snapshot';
 import { allocateFefo } from '@/shared/stock';
+import { allocateFifo, applyAllocations, splitInstallments } from '@/shared/credit';
 import type { OutboxItem } from './idb';
 
 export function applyPending(base: Snapshot, items: OutboxItem[]): Snapshot {
   const pending = items.filter((i) => i.status !== 'REJECTED');
   if (!pending.length) return base;
   const s: Snapshot = {
-    ...base, balances: base.balances.map((b) => ({ ...b })), lots: [...base.lots], customers: [...base.customers], receivables: base.receivables?.map((r) => ({ ...r })),
+    ...base, balances: base.balances.map((b) => ({ ...b })), lots: [...base.lots], customers: [...base.customers], receivables: base.receivables?.map((r) => ({ ...r, schedule: r.schedule.map((i) => ({ ...i })) })), restocked: base.restocked ? [...base.restocked] : undefined,
     transfers: base.transfers.map((t) => ({ ...t, items: t.items.map((i) => ({ ...i })) })), adjustments: [...base.adjustments],
   };
   const move = (branchId: string, variantId: string, lotId: string | null, delta: number) => {
@@ -39,6 +40,7 @@ export function applyPending(base: Snapshot, items: OutboxItem[]): Snapshot {
             id: `local:${p.saleId}`, saleId: p.saleId, receipt: `${p.series}-${String(p.number).padStart(6, '0')}`, customerId,
             customerName: s.customers.find((c) => c.id === customerId)?.name ?? '', branchId: p.branchId, total, principal: Math.round((total - paid) * 100) / 100, balance: Math.round((total - paid) * 100) / 100,
             dueDate: p.credit.dueDate ?? null, installments: p.credit.installments,
+            schedule: splitInstallments(Math.round((total - paid) * 100) / 100, p.credit.installments, p.credit.dueDate ?? null),
           });
         }
         break;
@@ -46,8 +48,13 @@ export function applyPending(base: Snapshot, items: OutboxItem[]): Snapshot {
       case 'credit.pay': {
         const p = op.payload as Payload<'credit.pay'>;
         const r = s.receivables?.find((x) => x.saleId === p.saleId);
-        if (r) r.balance = round3(r.balance - p.amount);
+        if (r) { r.balance = round3(r.balance - p.amount); r.schedule = applyAllocations(r.schedule, allocateFifo(r.schedule, p.amount).allocations); }
         if (r && r.balance <= 0.004) s.receivables = s.receivables!.filter((x) => x !== r);
+        break;
+      }
+      case 'restock.log': {
+        const p = op.payload as Payload<'restock.log'>;
+        if (s.restocked) for (const i of p.items) s.restocked.unshift({ restockId: p.restockId, branchId: p.branchId, variantId: i.variantId, quantity: i.quantity, at: op.clientTime });
         break;
       }
       case 'stock.in': {

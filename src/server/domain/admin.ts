@@ -17,6 +17,8 @@ export const settingsInput = z.object({
   expiryDaysAhead: z.number().int().min(1).max(365),
   alertExpiredEnabled: z.boolean(), alertExpiringEnabled: z.boolean(), alertLowStockEnabled: z.boolean(),
   maxSellerDiscountPct: z.number().min(0).max(100),
+  /** Mora en ventas al crédito: avisar o bloquear (salvo autorización). */
+  creditOverdueMode: z.enum(['WARN', 'BLOCK']),
   labelFormat: z.object({
     widthMm: z.number().min(20).max(150), heightMm: z.number().min(10).max(150), columns: z.number().int().min(1).max(8),
     symbol: z.enum(['code128', 'ean13', 'qrcode']), showName: z.boolean(), showPrice: z.boolean(), showSku: z.boolean(),

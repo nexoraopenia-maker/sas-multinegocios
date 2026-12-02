@@ -8,7 +8,7 @@ import { Receipt, type ReceiptData } from '@/client/ui/Receipt';
 import { FISCAL_DOCS, fiscalStatus, NO_FISCAL, type FiscalDoc } from '@/shared/fiscal';
 import { money, round2, saleTotals } from '@/shared/money';
 import { PAYMENT_LABELS, type PaymentMethodT } from '@/shared/operations';
-import { INSTALLMENT_DAYS, installmentAmount, MAX_INSTALLMENTS } from '@/shared/credit';
+import { creditAvailable, INSTALLMENT_DAYS, installmentAmount, MAX_INSTALLMENTS, overdueSummary } from '@/shared/credit';
 import { missingForWholesale, priceFor, wholesaleApplies, type PriceTier } from '@/shared/pricing';
 import { addDays, allocateFefo, todayISO } from '@/shared/stock';
 
@@ -48,6 +48,15 @@ export default function Pos() {
   const cashPaid = round2(payments.filter((p) => p.method === 'CASH').reduce((sum, p) => sum + n(p.amount), 0));
   const change = onCredit ? 0 : round2(Math.max(0, paid - totals.total));
   const missing = onCredit ? round2(Math.max(0, paid - totals.total)) : round2(totals.total - paid);
+  /** Resumen del cliente elegido para vender al crédito: deuda, cupo disponible y mora. */
+  const pickedCustomer = s.customers.find((c) => c.id === customer.id);
+  const creditInfo = (() => {
+    if (!onCredit || !pickedCustomer) return null;
+    const mine = (s.receivables ?? []).filter((r) => r.customerId === pickedCustomer.id);
+    const owed = round2(mine.reduce((sum, r) => sum + r.balance, 0));
+    const late = mine.reduce((acc, r) => { const o = overdueSummary(r.schedule); return { count: acc.count + o.count, amount: round2(acc.amount + o.amount) }; }, { count: 0, amount: 0 });
+    return { owed, late, limit: pickedCustomer.creditLimit ?? null, available: creditAvailable(pickedCustomer.creditLimit, owed) };
+  })();
   const creditBalance = onCredit ? round2(Math.max(0, totals.total - paid)) : 0;
 
   const add = (item: Item) => {
@@ -90,6 +99,9 @@ export default function Pos() {
       if (payments.some((x) => x.method === 'VOUCHER')) throw new Error('No se combina un vale con una venta al crédito.');
       // Aviso previo con los datos del dispositivo; el servidor es quien decide.
       const limit = picked?.creditLimit;
+      if (creditInfo && creditInfo.late.count > 0 && s.settings.creditOverdueMode === 'BLOCK' && !can('credit.override')) {
+        throw new Error(`${picked!.name} tiene ${creditInfo.late.count} cuota(s) vencida(s) por ${money(creditInfo.late.amount)}. Las ventas al crédito están bloqueadas: pide autorización a un supervisor.`);
+      }
       if (picked && limit != null && !can('credit.override')) {
         const owed = round2((s.receivables ?? []).filter((r) => r.customerId === picked.id).reduce((sum, r) => sum + r.balance, 0));
         if (round2(owed + creditBalance) > limit + 0.001) throw new Error(`Supera el cupo de crédito de ${picked.name}: cupo ${money(limit)}, deuda ${money(owed)}. Pide autorización a un supervisor.`);
@@ -123,7 +135,8 @@ export default function Pos() {
       customer: newCustomer, customerId: chosen?.id ?? null, items, payments: applied, fiscalDoc: fiscalDoc || null,
       credit: onCredit ? { dueDate: dueDate || null, installments } : null,
     });
-    const result = outcome.result as { fiscal?: string; fiscalReason?: string } | undefined;
+    const result = outcome.result as { fiscal?: string; fiscalReason?: string; creditWarning?: string } | undefined;
+    if (result?.creditWarning) setMessage({ kind: 'info', text: `Aviso: ${result.creditWarning}` });
     const fiscalNote = !fiscalDoc ? undefined
       : outcome.state === 'queued' ? 'El comprobante electrónico se validará al sincronizar; si no hay certificado vigente, quedará como comprobante interno.'
         : result?.fiscal === 'QUEUED' ? `${FISCAL_DOCS[fiscalDoc].label} en cola de emisión. Este comprobante interno no tiene valor tributario.`
@@ -259,6 +272,17 @@ export default function Pos() {
           )}
           <button type="button" className="btn" onClick={() => setPayments([...payments, { method: 'YAPE', amount: Math.max(0, missing).toFixed(2), reference: '' }])}>+ Pago mixto</button>
           <p className="big-text">{onCredit ? `Saldo a crédito ${money(creditBalance)}` : missing > 0 ? `Falta ${money(missing)}` : `Vuelto ${money(change)}`}</p>
+          {onCredit && (
+            <div className={`msg ${creditInfo && (creditInfo.late.count > 0 || (creditInfo.available !== null && creditInfo.available < creditBalance)) ? 'error' : 'info'}`} role="status">
+              {creditInfo ? (
+                <>
+                  <b>{pickedCustomer!.name}</b> · deuda actual {money(creditInfo.owed)} · {creditInfo.limit === null ? 'sin cupo definido' : `cupo ${money(creditInfo.limit)}, disponible ${money(creditInfo.available ?? 0)}`}
+                  {creditInfo.available !== null && creditInfo.available < creditBalance && <><br />Esta venta (saldo {money(creditBalance)}) supera el cupo disponible.</>}
+                  {creditInfo.late.count > 0 && <><br />Tiene {creditInfo.late.count} cuota(s) vencida(s) por {money(creditInfo.late.amount)}. {s.settings.creditOverdueMode === 'BLOCK' ? 'Las nuevas ventas al crédito requieren autorización.' : 'Se registrará un aviso al supervisor.'}</>}
+                </>
+              ) : 'Elige un cliente en «Cliente» para ver su cupo y deuda (un cliente nuevo empieza sin deuda ni cupo).'}
+            </div>
+          )}
           <details open={onCredit || undefined}>
             <summary>{onCredit ? 'Cliente (obligatorio)' : 'Cliente (opcional)'}</summary>
             <Field label="Cliente frecuente"><select value={customer.id} onChange={(e) => setCustomer({ ...customer, id: e.target.value })}><option value="">— Nuevo o sin cliente —</option>{s.customers.map((c) => <option key={c.id} value={c.id}>{c.name} {c.docNumber}</option>)}</select></Field>

@@ -19,11 +19,15 @@ export interface ReceivableDto {
   id: string; saleId: string; receipt: string; customerId: string; customerName: string; branchId: string; total: number; principal: number; balance: number;
   /** Vencimiento de la primera cuota. */
   dueDate: string | null; installments: number;
+  /** Cuotas con lo abonado a cada una. */
+  schedule: { number: number; dueDate: string | null; amount: number; paid: number }[];
 }
 export interface SettingsDto {
   currency: string; legalName: string; taxId: string; ticketFooter: string; expiryDaysAhead: number;
   alertExpiredEnabled: boolean; alertExpiringEnabled: boolean; alertLowStockEnabled: boolean;
   maxSellerDiscountPct: number; labelFormat: LabelFormat;
+  /** Mora en ventas al crédito: WARN avisa; BLOCK exige autorización. */
+  creditOverdueMode: 'WARN' | 'BLOCK';
 }
 export interface LabelFormat { widthMm: number; heightMm: number; columns: number; symbol: 'code128' | 'ean13' | 'qrcode'; showName: boolean; showPrice: boolean; showSku: boolean }
 export const DEFAULT_LABEL: LabelFormat = { widthMm: 50, heightMm: 30, columns: 3, symbol: 'code128', showName: true, showPrice: true, showSku: true };
@@ -43,6 +47,8 @@ export interface Snapshot {
   products: ProductDto[]; variants: VariantDto[]; lots: LotDto[]; balances: BalanceDto[]; customers: CustomerDto[];
   /** Cuentas por cobrar abiertas (solo con el módulo de crédito y permiso de cobro). */
   receivables?: ReceivableDto[];
+  /** Reposiciones a góndola de las últimas 24 h (solo con el módulo de reposición). */
+  restocked?: { restockId: string; branchId: string; variantId: string; quantity: number; at: string }[];
   /** Estado para emitir comprobantes electrónicos (ausente en copias antiguas). */
   fiscal?: FiscalFacts;
   cashSession: CashSessionDto | null; transfers: TransferDto[]; adjustments: AdjustmentDto[]; openNotices: number;

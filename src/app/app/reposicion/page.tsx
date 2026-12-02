@@ -4,6 +4,7 @@ import { useStore } from '@/client/store';
 import { Empty, Field, Notice, Page, useAction } from '@/client/ui/kit';
 import { ProductPicker, stockOf, useItems } from '@/client/ui/products';
 import { round3 } from '@/shared/money';
+import { todayISO } from '@/shared/stock';
 
 const n = (v: string) => Number(v.replace(',', '.')) || 0;
 const REASONS = ['Vencido', 'Dañado o roto', 'Perdido', 'Otro'];
@@ -22,6 +23,13 @@ export default function Restock() {
   const loss = useAction();
   const name = (id: string) => s.branches.find((b) => b.id === id)?.name ?? '';
   const canRequest = can('transfer.request') && user.features.multiBranch;
+  // Sede única: checklist de reposición a góndola (almacén interno → piso de venta), sin segunda sucursal.
+  const canChecklist = others.length === 0 && user.features.modules.restock && can('restock.log');
+  const [done, setDone] = useState<Record<string, string>>({});
+  const [note, setNote] = useState('');
+  const checklist = useAction();
+  const today = todayISO();
+  const restockedToday = new Set((s.restocked ?? []).filter((r) => r.branchId === branchId && todayISO(new Date(r.at)) === today).map((r) => r.variantId));
   const canWaste = can('stock.adjust.request') && user.features.modules.adjustments;
 
   // Productos del piso de venta en o bajo su mínimo, con lo que hay en la bodega elegida.
@@ -74,6 +82,46 @@ export default function Restock() {
         )
       ) : (
         <p className="msg info">{user.features.multiBranch ? 'Tu usuario no puede pedir reposición.' : 'La reposición entre bodega y tienda requiere la función multisucursal.'}</p>
+      )}
+
+      {others.length === 0 && canRequest && !canChecklist && <p className="msg info">Con una sola sucursal, la reposición a góndola se registra con el checklist; pide al proveedor que lo habilite.</p>}
+      {canChecklist && (
+        <section className="card stack">
+          <h2>Checklist de reposición a góndola</h2>
+          <p className="muted">Marca lo que repusiste desde el almacén al piso de venta. No cambia el stock (es la misma sucursal): queda registrado quién repuso y cuánto.</p>
+          {needed.map((i) => {
+            const already = restockedToday.has(i.variant.id);
+            const qty = done[i.variant.id];
+            return (
+              <div key={i.variant.id} className="row between">
+                <label className="check grow">
+                  <input type="checkbox" disabled={already} checked={qty !== undefined} onChange={(e) => {
+                    const next = { ...done };
+                    if (e.target.checked) next[i.variant.id] = String(Math.max(1, round3(i.variant.minStock * 2 - i.here))); else delete next[i.variant.id];
+                    setDone(next);
+                  }} />
+                  <span>{i.label}<small>Aquí {i.here} (mínimo {i.variant.minStock}){already ? ' · repuesto hoy ✓' : ''}</small></span>
+                </label>
+                {qty !== undefined && <input className="qty" inputMode="decimal" aria-label={`Cantidad repuesta de ${i.label}`} value={qty} onChange={(e) => setDone({ ...done, [i.variant.id]: e.target.value })} />}
+              </div>
+            );
+          })}
+          {!needed.length && <Empty>Nada bajo el mínimo en el piso de venta.</Empty>}
+          <ProductPicker onPick={(i) => setDone({ ...done, [i.variant.id]: done[i.variant.id] ?? '1' })} />
+          {Object.keys(done).filter((id) => !needed.some((x) => x.variant.id === id)).map((id) => (
+            <div key={id} className="row between"><span className="grow">{byId.get(id)?.label}</span>
+              <input className="qty" inputMode="decimal" aria-label="Cantidad repuesta" value={done[id]} onChange={(e) => setDone({ ...done, [id]: e.target.value })} />
+              <button className="btn ghost" aria-label="Quitar" onClick={() => { const next = { ...done }; delete next[id]; setDone(next); }}>✕</button></div>
+          ))}
+          <Field label="Nota (opcional)"><input value={note} onChange={(e) => setNote(e.target.value)} /></Field>
+          <Notice message={checklist.message} />
+          <button className="btn primary big" disabled={checklist.busy || !Object.values(done).some((q) => n(q) > 0)} onClick={() => checklist.run(async () => {
+            const list = Object.entries(done).filter(([, q]) => n(q) > 0).map(([variantId, q]) => ({ variantId, quantity: n(q) }));
+            const r = await submit('restock.log', { restockId: crypto.randomUUID(), branchId, note, items: list });
+            setDone({}); setNote('');
+            return r.state === 'queued' ? 'Reposición guardada; se registrará con conexión.' : `Reposición registrada (${list.length} producto(s))`;
+          })}>Registrar reposición</button>
+        </section>
       )}
 
       {canWaste && (

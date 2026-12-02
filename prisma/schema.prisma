@@ -184,6 +184,8 @@ model TenantSettings {
   alertExpiringEnabled Boolean @default(true)
   alertLowStockEnabled Boolean @default(true)
   maxSellerDiscountPct Decimal @default(10) @db.Decimal(5, 2)
+  /// Ventas al crédito a clientes con cuotas vencidas: WARN (avisa) | BLOCK (solo quien tiene credit.override).
+  creditOverdueMode    String  @default("WARN")
   labelFormat          Json
 }
 
@@ -690,4 +692,34 @@ model WholesalePriceHistory {
   createdAt DateTime @default(now())
 
   @@index([tenantId, variantId, createdAt])
+}
+
+/// Cuotas de una cuenta por cobrar. Los abonos se asignan primero a la cuota pendiente más antigua (FIFO).
+model ReceivableInstallment {
+  id           String    @id @default(uuid())
+  tenantId     String
+  receivableId String
+  number       Int
+  dueDate      DateTime? @db.Date
+  amount       Decimal   @db.Decimal(12, 2)
+  paid         Decimal   @default(0) @db.Decimal(12, 2)
+
+  @@unique([tenantId, receivableId, number])
+  @@index([tenantId, receivableId])
+}
+
+/// Registro de reposición a góndola dentro de una misma sucursal (sin mover stock).
+model RestockLog {
+  id        String   @id @default(uuid())
+  tenantId  String
+  restockId String
+  branchId  String
+  variantId String
+  quantity  Decimal  @db.Decimal(12, 3)
+  userId    String
+  note      String   @default("")
+  createdAt DateTime @default(now())
+
+  @@index([tenantId, branchId, createdAt])
+  @@index([tenantId, restockId])
 }

@@ -4,7 +4,7 @@ import { api, download } from '@/client/api';
 import { useStore } from '@/client/store';
 import { Field, Notice, Page, useAction } from '@/client/ui/kit';
 
-type Report = { ok: boolean; rows: number; newProducts: number; newVariants: number; stockLines: number; errors: { row: number; message: string }[] };
+type Report = { ok: boolean; rows: number; newProducts: number; newVariants: number; stockLines: number; wholesaleUpdated: number; wholesaleUnchanged: number; errors: { row: number; message: string }[] };
 
 export default function Import() {
   const { branchId, view, sync } = useStore();
@@ -16,7 +16,7 @@ export default function Import() {
     form.set('file', file!); form.set('branchId', branchId); form.set('dryRun', String(dryRun));
     const r = await api<Report>('catalog/import', { form, timeout: 120_000 });
     setReport(dryRun || !r.ok ? r : null);
-    if (!dryRun && r.ok) { setFile(null); await sync(); return `Importación completa: ${r.newProducts} productos, ${r.newVariants} variantes, ${r.stockLines} ingresos de stock.`; }
+    if (!dryRun && r.ok) { setFile(null); await sync(); return `Importación completa: ${r.newProducts} productos, ${r.newVariants} variantes, ${r.stockLines} ingresos de stock${r.wholesaleUpdated ? `, ${r.wholesaleUpdated} precios por mayor actualizados` : ''}.`; }
   });
   return (
     <Page title="Carga masiva" actions={<><a className="btn" href="/app/inventario">Volver</a><button className="btn" onClick={() => void run(() => download('catalog/import-template', 'plantilla-productos.xlsx'))}>⬇️ Plantilla Excel</button></>}>
@@ -28,8 +28,13 @@ export default function Import() {
       </div>
       {report && (
         <div className="card stack">
-          <p>{report.rows} filas · {report.newProducts} productos nuevos · {report.newVariants} variantes · {report.stockLines} líneas con stock</p>
-          {report.ok ? <><p className="msg ok">El archivo es válido.</p><button className="btn primary" disabled={busy} onClick={() => send(false)}>Importar ahora</button></> : (
+          <ul>
+            <li><b>{report.rows}</b> filas</li>
+            <li><b>{report.newProducts}</b> productos creados ({report.newVariants} variantes)</li>
+            <li><b>{report.wholesaleUpdated}</b> productos existentes con precio por mayor actualizado{report.wholesaleUnchanged > 0 && ` · ${report.wholesaleUnchanged} sin cambios`}</li>
+            <li><b>{report.stockLines}</b> líneas con stock</li>
+          </ul>
+          {report.ok ? <><p className="msg ok">El archivo es válido. Esta es una vista previa: todavía no se guardó nada.</p><button className="btn primary" disabled={busy} onClick={() => send(false)}>Importar ahora</button></> : (
             <div className="table-wrap"><table><thead><tr><th>Fila</th><th>Error</th></tr></thead><tbody>{report.errors.map((e, i) => <tr key={i}><td>{e.row}</td><td>{e.message}</td></tr>)}</tbody></table></div>
           )}
         </div>
