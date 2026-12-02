@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import type { Operation, OperationType } from '@/shared/operations';
 import { authenticate, login, type AuthInfo } from '@/server/auth';
 import type { Ctx } from '@/server/context';
@@ -11,6 +12,9 @@ import { createAccount, updateFeatures } from '@/server/platform';
 import { parseFeatures, type Features } from '@/shared/features';
 
 export const PASSWORD = 'Clave-segura-123';
+/** Certificado autofirmado de prueba (sin valor real) y su contraseña de juguete. */
+export const TEST_CERTIFICATE = readFileSync(new URL('./fixtures/certificado-prueba.p12.base64', import.meta.url), 'utf8').trim();
+export const TEST_CERTIFICATE_PASSWORD = 'prueba-1234';
 let n = 0;
 export const unique = () => `${Date.now().toString(36)}${n++}`;
 

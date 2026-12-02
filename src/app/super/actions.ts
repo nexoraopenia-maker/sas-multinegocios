@@ -7,6 +7,7 @@ import { logout, SESSION_COOKIE } from '@/server/auth';
 import { AppError } from '@/server/errors';
 import * as platform from '@/server/platform';
 import { featuresSchema } from '@/shared/features';
+import { MODULE_KEYS } from '@/shared/modules';
 import { requireSuper } from './session';
 
 export type ActionState = { ok?: string; error?: string };
@@ -46,6 +47,7 @@ export async function featuresAction(_: ActionState, f: FormData) {
     const flag = (k: string) => f.get(k) === 'on';
     await platform.updateFeatures(actor, text(f, 'tenantId'), featuresSchema.parse({
       alertExpiry: flag('alertExpiry'), alertLowStock: flag('alertLowStock'), multiBranch: flag('multiBranch'), aiAgent: flag('aiAgent'), sunat: flag('sunat'),
+      modules: Object.fromEntries(MODULE_KEYS.map((k) => [k, flag(`module_${k}`)])),
       aiLimitType: text(f, 'aiLimitType'), aiLimitValue: Number(text(f, 'aiLimitValue')), maxBranches: Number(text(f, 'maxBranches')), maxUsers: Number(text(f, 'maxUsers')),
     }));
     return 'Funciones y límites actualizados';

@@ -4,6 +4,7 @@ import { api } from '@/client/api';
 import { useStore } from '@/client/store';
 import { Field, Modal, Notice, Page, useAction, useLoad } from '@/client/ui/kit';
 import { GRANTABLE, ROLE_LABELS, type BusinessRole, type Permission } from '@/shared/permissions';
+import type { FiscalStatus } from '@/shared/fiscal';
 import type { SettingsDto } from '@/shared/snapshot';
 
 type Branch = { id?: string; code: string; name: string; address: string; active: boolean };
@@ -141,8 +142,8 @@ function Users() {
 }
 
 function Sunat() {
-  const { data, error, reload } = useLoad(() => api<{ configured: boolean; ruc: string; solUser: string; environment: string; queued: number }>('sunat'), []);
-  const [f, setF] = useState({ ruc: '', solUser: '', solPassword: '', certificateBase64: '', certificatePassword: '', environment: 'BETA' });
+  const { data, error, reload } = useLoad(() => api<{ configured: boolean; ruc: string; solUser: string; environment: string; queued: number; certificateExpiresAt: string; fiscal: FiscalStatus }>('sunat'), []);
+  const [f, setF] = useState({ ruc: '', solUser: '', solPassword: '', certificateBase64: '', certificatePassword: '', certificateExpiresAt: '', environment: 'BETA' });
   const { busy, message, run } = useAction();
   const readFile = async (file?: File) => {
     if (!file) return;
@@ -151,13 +152,15 @@ function Sunat() {
   };
   return (
     <form className="card stack narrow" onSubmit={(e) => { e.preventDefault(); void run(async () => { await api('sunat', { body: f }); reload(); return 'Datos guardados de forma cifrada'; }); }}>
-      <p className="msg info">La emisión electrónica todavía no está disponible. Puedes dejar configurado el certificado; las ventas quedan en cola.</p>
+      <p className="msg info">La emisión electrónica aún no está implementada. Solo las ventas con boleta o factura elegidas, y con certificado vigente, quedan en cola.</p>
+      {data && <p className={`msg ${data.fiscal.ready && (data.fiscal.daysLeft ?? 99) > 30 ? 'ok' : 'error'}`} role="status"><b>Estado para emitir:</b> {data.fiscal.message}</p>}
       {error && <p className="msg info">{error}</p>}
-      {data?.configured && <p>Configurado: RUC {data.ruc} · {data.environment} · {data.queued} comprobantes en cola</p>}
+      {data?.configured && <p>Configurado: RUC {data.ruc} · {data.environment} · vence {data.certificateExpiresAt || 'sin fecha'} · {data.queued} comprobantes en cola</p>}
       <Field label="RUC"><input required pattern="\d{11}" value={f.ruc} onChange={(e) => setF({ ...f, ruc: e.target.value })} /></Field>
       <Field label="Usuario SOL"><input required value={f.solUser} onChange={(e) => setF({ ...f, solUser: e.target.value })} /></Field>
       <Field label="Clave SOL"><input type="password" required autoComplete="off" value={f.solPassword} onChange={(e) => setF({ ...f, solPassword: e.target.value })} /></Field>
       <Field label="Certificado digital (.pfx / .p12)"><input type="file" accept=".pfx,.p12" required onChange={(e) => void readFile(e.target.files?.[0])} /></Field>
+      <Field label="Vence el (último día de vigencia)" hint="Está en los datos del certificado; sin esta fecha no se puede emitir"><input type="date" required value={f.certificateExpiresAt} onChange={(e) => setF({ ...f, certificateExpiresAt: e.target.value })} /></Field>
       <Field label="Contraseña del certificado"><input type="password" autoComplete="off" value={f.certificatePassword} onChange={(e) => setF({ ...f, certificatePassword: e.target.value })} /></Field>
       <Field label="Entorno"><select value={f.environment} onChange={(e) => setF({ ...f, environment: e.target.value })}><option value="BETA">Pruebas (beta)</option><option value="PRODUCCION">Producción</option></select></Field>
       <Notice message={message} />

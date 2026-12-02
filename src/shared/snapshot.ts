@@ -1,6 +1,7 @@
 /** Datos que el dispositivo guarda en IndexedDB para operar sin internet. */
 import type { AttributeDef, AttributeValues } from './attributes';
 import type { Features } from './features';
+import type { FiscalFacts } from './fiscal';
 import type { Permission, Role } from './permissions';
 
 export interface SessionUser {
@@ -35,6 +36,8 @@ export interface DeviceDto { deviceKey: string; branchId: string; series: string
 export interface Snapshot {
   takenAt: string; branchId: string; settings: SettingsDto; branches: BranchDto[]; categories: CategoryDto[];
   products: ProductDto[]; variants: VariantDto[]; lots: LotDto[]; balances: BalanceDto[]; customers: CustomerDto[];
+  /** Estado para emitir comprobantes electrónicos (ausente en copias antiguas). */
+  fiscal?: FiscalFacts;
   cashSession: CashSessionDto | null; transfers: TransferDto[]; adjustments: AdjustmentDto[]; openNotices: number;
 }
 

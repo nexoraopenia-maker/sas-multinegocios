@@ -1,5 +1,6 @@
 import type { Features } from '@/shared/features';
 import type { Permission, Role } from '@/shared/permissions';
+import { MODULE_DISABLED_MESSAGE, type ModuleKey } from '@/shared/modules';
 import { AppError, forbidden } from './errors';
 
 /** Identidad y alcance de quien actúa, construidos en el servidor a partir de la sesión. */
@@ -24,4 +25,9 @@ export function needBranch(ctx: Ctx, branchId: string) {
 
 export function needFeature(ctx: Ctx, feature: 'multiBranch' | 'aiAgent' | 'sunat') {
   if (!ctx.features[feature]) throw new AppError('Esta función no está habilitada para tu cuenta', 403, 'FEATURE_DISABLED');
+}
+
+/** El SuperAdmin habilita cada módulo por negocio: sin él, ni la interfaz ni el servidor lo permiten. */
+export function needModule(ctx: Ctx, ...modules: ModuleKey[]) {
+  if (modules.some((m) => !ctx.features.modules[m])) throw new AppError(MODULE_DISABLED_MESSAGE, 403, 'FEATURE_DISABLED');
 }

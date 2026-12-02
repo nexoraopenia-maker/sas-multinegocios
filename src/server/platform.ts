@@ -128,7 +128,9 @@ export async function updateFeatures(actor: AuthInfo, tenantId: string, input: F
   const before = parseFeatures((await findTenant(tenantId)).features);
   await withPlatform(async (tx) => {
     await tx.tenant.update({ where: { id: tenantId }, data: { features } });
-    const changes = Object.fromEntries(Object.entries(features).filter(([k, v]) => before[k as keyof Features] !== v));
+    const flat = (f: Features) => Object.entries({ ...f, modules: undefined, ...Object.fromEntries(Object.entries(f.modules).map(([k, v]) => [`modules.${k}`, v])) }).filter(([, v]) => v !== undefined);
+    const previous = new Map(flat(before));
+    const changes = Object.fromEntries(flat(features).filter(([k, v]) => previous.get(k) !== v));
     await audit(tx, by(actor, tenantId), 'account.features', 'Tenant', tenantId, changes);
   });
 }

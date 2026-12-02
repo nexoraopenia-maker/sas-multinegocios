@@ -11,6 +11,8 @@ export interface ReceiptData {
   customer?: { name: string; docNumber: string; phone: string; email: string } | null;
   items: { description: string; quantity: number; unitPrice: number; discount: number; total: number }[];
   subtotal: number; discount: number; total: number; payments: { method: PaymentMethodT; amount: number }[]; change?: number; pending?: boolean;
+  /** Estado del comprobante electrónico pedido, si se pidió uno. */
+  fiscalNote?: string;
 }
 
 const asText = (r: ReceiptData, s: SettingsDto) => [
@@ -43,6 +45,7 @@ export function Receipt({ data, settings }: { data: ReceiptData; settings: Setti
           {data.customer && <><br />Cliente: {data.customer.name} {data.customer.docNumber}</>}
           {data.status === 'VOIDED' && <><br /><b>*** ANULADO ***</b></>}
         </p>
+        {data.fiscalNote && <p className="no-print msg info">{data.fiscalNote}</p>}
         <table><thead><tr><th>Cant.</th><th>Descripción</th><th className="num">P. unit.</th><th className="num">Importe</th></tr></thead>
           <tbody>{data.items.map((i, n) => <tr key={n}><td>{i.quantity}</td><td>{i.description}{i.discount > 0 && <small>Desc. {money(i.discount)}</small>}</td><td className="num">{i.unitPrice.toFixed(2)}</td><td className="num">{i.total.toFixed(2)}</td></tr>)}</tbody>
         </table>

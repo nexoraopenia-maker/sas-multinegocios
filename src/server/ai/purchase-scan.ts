@@ -12,7 +12,7 @@ import { scanModel } from '@/shared/ai';
 import {
   extractionSchema, MAX_SCAN_BYTES, MAX_SCAN_PAGES, sniffMime, toDraft, type PurchaseDraft, type ScanMime, type ScanResult,
 } from '@/shared/purchase';
-import { need, needBranch, needFeature, type Ctx } from '../context';
+import { need, needBranch, needFeature, needModule, type Ctx } from '../context';
 import { withTenant } from '../db';
 import { findPurchase } from '../domain/purchases';
 import { AppError, isUniqueViolation } from '../errors';
@@ -83,6 +83,7 @@ async function validateFile(data: Buffer) {
 
 export async function scanPurchase(ctx: Ctx, input: { branchId: string; data: Buffer; fileName: string }, injected?: VisionClient): Promise<ScanResult> {
   need(ctx, 'stock.in');
+  needModule(ctx, 'stockIn', 'purchaseScan');
   needFeature(ctx, 'aiAgent');
   needBranch(ctx, input.branchId);
   const mime = await validateFile(input.data);

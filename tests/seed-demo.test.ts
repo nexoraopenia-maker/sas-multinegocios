@@ -26,6 +26,7 @@ describe('cuenta de demostración', () => {
 
   it('permite ingresar y exige cambiar la contraseña', async () => {
     expect(ctx.tenantId).toBe(first.tenantId);
+    expect(ctx.features.modules).toMatchObject({ dashboard: true, purchaseScan: false, pos: true });
     expect((await signIn(email)).mustChangePassword).toBe(true);
     expect((await signIn(email)).tenantName).toBe(DEMO_BUSINESS);
   });

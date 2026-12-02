@@ -5,6 +5,7 @@ import { useStore } from '@/client/store';
 import { Field, Modal, Notice, Page, useAction } from '@/client/ui/kit';
 import { ProductPicker, stockOf, useItems, type Item } from '@/client/ui/products';
 import { Receipt, type ReceiptData } from '@/client/ui/Receipt';
+import { FISCAL_DOCS, fiscalStatus, NO_FISCAL, type FiscalDoc } from '@/shared/fiscal';
 import { money, round2, saleTotals } from '@/shared/money';
 import { PAYMENT_LABELS, type PaymentMethodT } from '@/shared/operations';
 import { allocateFefo } from '@/shared/stock';
@@ -17,6 +18,11 @@ export default function Pos() {
   const { view, branchId, device, user, can, submit, nextNumber, online } = useStore();
   const { byId } = useItems();
   const s = view!;
+  /** Sin el módulo de caja, vender no exige una caja abierta. */
+  const cashRequired = user.features.modules.cash;
+  // Boleta y factura electrónicas dependen de la función (SuperAdmin) y de un certificado digital vigente.
+  const [fiscalDoc, setFiscalDoc] = useState<FiscalDoc | ''>('');
+  const fiscal = fiscalStatus({ ...(s.fiscal ?? NO_FISCAL), enabled: user.features.sunat });
   const [cart, setCart] = useState<Line[]>([]);
   const [paying, setPaying] = useState(false);
   const [payments, setPayments] = useState<Pay[]>([]);
@@ -57,8 +63,11 @@ export default function Pos() {
   };
 
   const confirmSale = () => run(async () => {
-    if (!s.cashSession) throw new Error('Abre la caja antes de vender.');
+    if (cashRequired && !s.cashSession) throw new Error('Abre la caja antes de vender.');
     if (missing > 0) throw new Error(`Falta cobrar ${money(missing)}.`);
+    const buyer = (s.customers.find((c) => c.id === customer.id)?.docNumber ?? customer.docNumber).trim();
+    if (fiscalDoc && !fiscal.ready) throw new Error(`${fiscal.message} Elige comprobante interno.`);
+    if (fiscalDoc === 'FACTURA' && !/^\d{11}$/.test(buyer)) throw new Error('La factura requiere el RUC del cliente (11 dígitos): ábrelo en «Cliente».');
     if (change > cashPaid) throw new Error('Solo el efectivo puede exceder el total (vuelto).');
     for (const p of payments.filter((x) => x.method === 'VOUCHER')) {
       if (!online) throw new Error('Los vales solo se pueden usar con conexión.');
@@ -79,22 +88,27 @@ export default function Pos() {
     const isNew = !chosen && customer.name.trim();
     const newCustomer = isNew ? { ...customer, id: crypto.randomUUID(), name: customer.name.trim() } : null;
     const outcome = await submit('sale.create', {
-      saleId: crypto.randomUUID(), branchId, series: device!.series, number, cashSessionId: s.cashSession.id,
-      customer: newCustomer, customerId: chosen?.id ?? null, items, payments: applied,
+      saleId: crypto.randomUUID(), branchId, series: device!.series, number, cashSessionId: s.cashSession?.id ?? null,
+      customer: newCustomer, customerId: chosen?.id ?? null, items, payments: applied, fiscalDoc: fiscalDoc || null,
     });
+    const result = outcome.result as { fiscal?: string; fiscalReason?: string } | undefined;
+    const fiscalNote = !fiscalDoc ? undefined
+      : outcome.state === 'queued' ? 'El comprobante electrónico se validará al sincronizar; si no hay certificado vigente, quedará como comprobante interno.'
+        : result?.fiscal === 'QUEUED' ? `${FISCAL_DOCS[fiscalDoc].label} en cola de emisión. Este comprobante interno no tiene valor tributario.`
+          : `No se emitió el comprobante electrónico: ${result?.fiscalReason ?? 'revisa la configuración'}. Se registró como comprobante interno.`;
     setReceipt({
       series: device!.series, number, occurredAt: new Date().toISOString(), user: user.name, branch: s.branches.find((b) => b.id === branchId)?.name ?? '',
       customer: chosen ?? newCustomer, subtotal: totals.subtotal, discount: totals.discount, total: totals.total, payments: applied, change,
-      items: items.map((i, k) => ({ ...i, description: byId.get(i.variantId)!.label, total: totals.lines[k] })), pending: outcome.state === 'queued',
+      items: items.map((i, k) => ({ ...i, description: byId.get(i.variantId)!.label, total: totals.lines[k] })), pending: outcome.state === 'queued', fiscalNote,
     });
-    setCart([]); setPaying(false); setCustomer({ id: '', name: '', docNumber: '', phone: '', email: '' });
+    setCart([]); setPaying(false); setFiscalDoc(''); setCustomer({ id: '', name: '', docNumber: '', phone: '', email: '' });
   });
 
   if (!device) return <Page title="Vender"><p className="msg info">Conéctate una vez para asignar a este dispositivo su serie de comprobantes.</p></Page>;
 
   return (
     <Page title="Vender" actions={<span className="muted">Serie {device.series}</span>}>
-      {!s.cashSession && (
+      {cashRequired && !s.cashSession && (
         <div className="msg info row between">
           <span>La caja está cerrada. {can('cash.operate') ? 'Ábrela para vender.' : 'Pide que la abran para vender.'}</span>
           {can('cash.operate') && <a className="btn primary" href="/app/caja?abrir=1">💵 Abrir caja</a>}
@@ -142,7 +156,7 @@ export default function Pos() {
         </section>
         <aside className="card checkout">
           <dl><div><dt>Subtotal</dt><dd>{money(totals.subtotal)}</dd></div><div><dt>Descuento</dt><dd>{money(totals.discount)}</dd></div><div className="total"><dt>Total</dt><dd>{money(totals.total)}</dd></div></dl>
-          <button className="btn primary big" disabled={!cart.length || !s.cashSession} onClick={checkout}>Cobrar</button>
+          <button className="btn primary big" disabled={!cart.length || (cashRequired && !s.cashSession)} onClick={checkout}>Cobrar</button>
           {!paying && <Notice message={message} />}
         </aside>
       </div>
@@ -160,6 +174,18 @@ export default function Pos() {
               </div>
             );
           })}
+          {user.features.sunat && (
+            <div className="stack">
+              <Field label="Comprobante">
+                <select value={fiscalDoc} onChange={(e) => setFiscalDoc(e.target.value as FiscalDoc | '')}>
+                  <option value="">Comprobante interno (nota de venta)</option>
+                  {(Object.keys(FISCAL_DOCS) as FiscalDoc[]).map((k) => <option key={k} value={k} disabled={!fiscal.ready}>{FISCAL_DOCS[k].label}</option>)}
+                </select>
+              </Field>
+              {!fiscal.ready && <p className="msg info">{fiscal.message} La venta se registrará como comprobante interno.</p>}
+              {fiscal.ready && fiscal.daysLeft !== null && fiscal.daysLeft <= 30 && <p className="msg info">{fiscal.message}</p>}
+            </div>
+          )}
           <button type="button" className="btn" onClick={() => setPayments([...payments, { method: 'YAPE', amount: Math.max(0, missing).toFixed(2), reference: '' }])}>+ Pago mixto</button>
           <p className="big-text">{missing > 0 ? `Falta ${money(missing)}` : `Vuelto ${money(change)}`}</p>
           <details>

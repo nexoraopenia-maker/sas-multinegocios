@@ -1,0 +1,34 @@
+/**
+ * Módulos que SOLO el SuperAdmin habilita o quita por negocio (Tenant.features.modules).
+ * Se aplican en la interfaz (menús, botones, páginas) y en el servidor (rutas y operaciones).
+ * Los módulos nuevos se declaran con `on: false`: nacen desactivados hasta que el SuperAdmin los active.
+ */
+export const MODULE_DEFS = {
+  pos: { label: 'Punto de venta y ventas', hint: 'Vender, anular, devolver y listado de ventas', on: true },
+  cash: { label: 'Caja', hint: 'Apertura, movimientos, arqueo y cierre. Sin caja, el punto de venta no la exige', on: true },
+  stockIn: { label: 'Ingreso de mercadería', hint: 'Ingresos manuales, por QR y consulta de comprobantes de compra', on: true },
+  adjustments: { label: 'Ajustes y conteo físico', hint: 'Ajustes, mermas y conteos con aprobación', on: true },
+  kardex: { label: 'Kárdex', hint: 'Historial de movimientos de stock', on: true },
+  reports: { label: 'Reportes', hint: 'Reportes y exportación a Excel y PDF', on: true },
+  bulkImport: { label: 'Carga masiva de productos', hint: 'Importación desde Excel o CSV', on: true },
+  dashboard: { label: 'Panel de indicadores', hint: 'Ventas, margen, valorización, compras y movimientos en Inicio', on: false },
+  purchaseScan: { label: 'Escaneo de comprobantes con IA', hint: 'Requiere también el agente de IA activo y su precio configurado', on: false },
+} as const satisfies Record<string, { label: string; hint: string; on: boolean }>;
+
+export type ModuleKey = keyof typeof MODULE_DEFS;
+export const MODULE_KEYS = Object.keys(MODULE_DEFS) as ModuleKey[];
+export type Modules = Record<ModuleKey, boolean>;
+
+export const MODULE_DISABLED_MESSAGE = 'Este módulo no está habilitado para tu cuenta. Solo el proveedor puede activarlo.';
+
+/** Páginas de la aplicación que dependen de un módulo o de una función de la cuenta. */
+export const PAGE_GATES: Record<string, ModuleKey | 'multiBranch' | 'aiAgent'> = {
+  '/app/pos': 'pos', '/app/ventas': 'pos', '/app/caja': 'cash', '/app/ingreso': 'stockIn', '/app/ajustes': 'adjustments',
+  '/app/kardex': 'kardex', '/app/reportes': 'reports', '/app/importar': 'bulkImport', '/app/traslados': 'multiBranch', '/app/agente': 'aiAgent',
+};
+
+export function pageEnabled(path: string, features: { modules: Modules; multiBranch: boolean; aiAgent: boolean }) {
+  const gate = PAGE_GATES[path.replace(/\/$/, '')];
+  if (!gate) return true;
+  return gate === 'multiBranch' || gate === 'aiAgent' ? features[gate] : features.modules[gate];
+}

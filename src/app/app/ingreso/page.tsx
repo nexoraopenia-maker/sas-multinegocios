@@ -25,7 +25,7 @@ export default function StockIn() {
   const [done, setDone] = useState<{ text: string; lines: { variantId: string; quantity: number }[] } | null>(null);
   const scanParam = useQueryParam('ia');
   const variantParam = useQueryParam('v');
-  const aiEnabled = user.features.aiAgent;
+  const aiEnabled = user.features.aiAgent && user.features.modules.purchaseScan;
   useEffect(() => { if (scanParam && aiEnabled) setTab('scan'); }, [scanParam, aiEnabled]);
   useEffect(() => {
     // Acceso directo «Reponer» desde el panel principal.
@@ -48,7 +48,7 @@ export default function StockIn() {
   const total = round2(lines.reduce((s, l) => s + n(l.quantity) * n(l.unitCost), 0));
 
   return (
-    <Page title="Ingreso de mercadería" actions={can('catalog.manage') && <><a className="btn" href="/app/producto">Producto nuevo</a><a className="btn" href="/app/importar">Carga masiva</a></>}>
+    <Page title="Ingreso de mercadería" actions={can('catalog.manage') && <><a className="btn" href="/app/producto">Producto nuevo</a>{user.features.modules.bulkImport && <a className="btn" href="/app/importar">Carga masiva</a>}</>}>
       {done && (
         <div className="card stack" role="status">
           <p className="msg ok">{done.text}</p>
@@ -61,8 +61,8 @@ export default function StockIn() {
       )}
       <div className="tabs" role="group" aria-label="Forma de ingreso">
         <button type="button" className="btn" aria-pressed={tab === 'manual'} onClick={() => setTab('manual')}>Manual o QR</button>
-        <button type="button" className="btn" aria-pressed={tab === 'scan'} disabled={!aiEnabled} onClick={() => setTab('scan')}>🤖 Escanear con IA</button>
-        {!aiEnabled && <span className="muted">El escaneo con IA no está habilitado para tu cuenta.</span>}
+        {aiEnabled && <button type="button" className="btn" aria-pressed={tab === 'scan'} onClick={() => setTab('scan')}>🤖 Escanear con IA</button>}
+        
       </div>
       {/* Ambas pestañas permanecen montadas para no perder lo editado al cambiar. */}
       {aiEnabled && <div hidden={tab !== 'scan'}><PurchaseScan onConfirmed={(l) => { setDone({ text: 'Ingreso registrado', lines: l }); window.scrollTo({ top: 0 }); }} /></div>}

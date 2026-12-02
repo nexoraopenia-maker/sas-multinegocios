@@ -26,7 +26,7 @@ export default function Inventory() {
 
   return (
     <Page title="Inventario" actions={can('catalog.manage') && (<>
-      <a className="btn primary" href="/app/producto">+ Producto</a><a className="btn" href="/app/importar">Carga masiva</a><a className="btn" href="/app/categorias">Categorías</a>
+      <a className="btn primary" href="/app/producto">+ Producto</a>{user.features.modules.bulkImport && <a className="btn" href="/app/importar">Carga masiva</a>}<a className="btn" href="/app/categorias">Categorías</a>
     </>)}>
       <div className="row nowrap">
         <input type="search" className="grow" placeholder="Buscar por nombre, SKU, código, talla…" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Buscar" />

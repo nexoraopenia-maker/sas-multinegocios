@@ -13,7 +13,7 @@ import type { Ctx } from '../src/server/context';
 import { disconnect, lock, withPlatform, withTenant } from '../src/server/db';
 import { productInput, saveCategory, saveProductTx } from '../src/server/domain/catalog';
 import { processOperation } from '../src/server/domain/sync';
-import { createAccount } from '../src/server/platform';
+import { createAccount, updateFeatures } from '../src/server/platform';
 import { categoryTemplates, type AttributeValues } from '../src/shared/attributes';
 import { parseFeatures } from '../src/shared/features';
 import { permissionsFor } from '../src/shared/permissions';
@@ -98,9 +98,13 @@ async function ensureAccount(email: string, password: string | undefined) {
   let newPassword: string | null = null;
   if (!found.user) {
     newPassword = password || `Demo-${randomBytes(9).toString('base64url')}-7`;
-    await createAccount(await superAdminActor(), {
+    const actor = await superAdminActor();
+    const { tenantId } = await createAccount(actor, {
       businessName: DEMO_BUSINESS, businessType: 'mixta', adminName: 'Administrador Demo', email, password: newPassword,
     });
+    // Los módulos nuevos nacen apagados; la demo muestra el panel de indicadores. Lo demás sigue el valor por defecto.
+    const defaults = parseFeatures({});
+    await updateFeatures(actor, tenantId, { ...defaults, modules: { ...defaults.modules, dashboard: true } });
     found = await find();
   }
   const { user, tenant } = found;

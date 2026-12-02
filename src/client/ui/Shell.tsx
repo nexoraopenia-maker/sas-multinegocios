@@ -1,24 +1,25 @@
 'use client';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
+import { MODULE_DISABLED_MESSAGE, pageEnabled, type ModuleKey } from '@/shared/modules';
 import type { Permission } from '@/shared/permissions';
 import { ROLE_LABELS } from '@/shared/permissions';
 import { StoreProvider, useStore } from '../store';
 
-type NavItem = { href: string; label: string; icon: string; show?: Permission[]; feature?: 'multiBranch' | 'aiAgent' };
+type NavItem = { href: string; label: string; icon: string; show?: Permission[]; feature?: 'multiBranch' | 'aiAgent'; module?: ModuleKey };
 const NAV: NavItem[] = [
   { href: '/app', label: 'Inicio', icon: '🏠' },
-  { href: '/app/pos', label: 'Vender', icon: '🛒', show: ['pos.sell'] },
-  { href: '/app/ventas', label: 'Ventas', icon: '🧾', show: ['pos.sell'] },
-  { href: '/app/caja', label: 'Caja', icon: '💵', show: ['cash.operate'] },
+  { href: '/app/pos', label: 'Vender', icon: '🛒', show: ['pos.sell'], module: 'pos' },
+  { href: '/app/ventas', label: 'Ventas', icon: '🧾', show: ['pos.sell'], module: 'pos' },
+  { href: '/app/caja', label: 'Caja', icon: '💵', show: ['cash.operate'], module: 'cash' },
   { href: '/app/inventario', label: 'Inventario', icon: '📦', show: ['catalog.view'] },
-  { href: '/app/ingreso', label: 'Ingreso', icon: '📥', show: ['stock.in'] },
-  { href: '/app/ajustes', label: 'Ajustes y conteo', icon: '⚖️', show: ['stock.adjust.request', 'stock.adjust.approve'] },
+  { href: '/app/ingreso', label: 'Ingreso', icon: '📥', show: ['stock.in'], module: 'stockIn' },
+  { href: '/app/ajustes', label: 'Ajustes y conteo', icon: '⚖️', show: ['stock.adjust.request', 'stock.adjust.approve'], module: 'adjustments' },
   { href: '/app/traslados', label: 'Traslados', icon: '🚚', show: ['transfer.request', 'transfer.approve', 'transfer.operate'], feature: 'multiBranch' },
-  { href: '/app/kardex', label: 'Kárdex', icon: '📒', show: ['catalog.view'] },
+  { href: '/app/kardex', label: 'Kárdex', icon: '📒', show: ['catalog.view'], module: 'kardex' },
   { href: '/app/etiquetas', label: 'Etiquetas', icon: '🏷️', show: ['catalog.manage'] },
   { href: '/app/avisos', label: 'Avisos', icon: '🔔', show: ['notices.review'] },
-  { href: '/app/reportes', label: 'Reportes', icon: '📊', show: ['reports.view'] },
+  { href: '/app/reportes', label: 'Reportes', icon: '📊', show: ['reports.view'], module: 'reports' },
   { href: '/app/agente', label: 'Asistente IA', icon: '🤖', show: ['agent.use'], feature: 'aiAgent' },
   { href: '/app/config', label: 'Configuración', icon: '⚙️', show: ['settings.manage'] },
 ];
@@ -39,7 +40,7 @@ function Frame({ children }: { children: ReactNode }) {
   const { user, branchId, setBranch, view, can, logout, authNeeded, syncError } = useStore();
   const path = usePathname();
   const [open, setOpen] = useState(false);
-  const items = NAV.filter((n) => (!n.show || n.show.some(can)) && (!n.feature || user.features[n.feature]));
+  const items = NAV.filter((n) => (!n.show || n.show.some(can)) && (!n.feature || user.features[n.feature]) && (!n.module || user.features.modules[n.module]));
   const quick = items.slice(0, 4);
   const link = (n: NavItem) => (
     <a key={n.href} href={n.href} aria-current={path === n.href ? 'page' : undefined}>
@@ -66,7 +67,8 @@ function Frame({ children }: { children: ReactNode }) {
         {authNeeded && <p className="msg error no-print">Tu sesión venció. <a href="/login">Ingresa de nuevo</a> para sincronizar; tus operaciones pendientes se conservan.</p>}
         {syncError && !authNeeded && <p className="msg error no-print">{syncError}</p>}
         <main className="content">
-          {view ? children : <p className="empty">Descargando datos de la sucursal… La primera vez se necesita conexión.</p>}
+          {!view ? <p className="empty">Descargando datos de la sucursal… La primera vez se necesita conexión.</p>
+            : pageEnabled(path, user.features) ? children : <p className="msg info">{MODULE_DISABLED_MESSAGE}</p>}
         </main>
       </div>
       <nav className="bottom no-print">{quick.map(link)}<button onClick={() => setOpen(true)}><span aria-hidden>☰</span>Más</button></nav>

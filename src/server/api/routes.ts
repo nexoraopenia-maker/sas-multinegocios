@@ -77,18 +77,18 @@ export const routes: Route[] = [
   // ── Catálogo e inventario ──
   { method: 'POST', path: 'catalog/categories', handler: async ({ req, ctx }) => saveCategory(ctx, await body(req, categoryInput)) },
   { method: 'POST', path: 'catalog/products', handler: async ({ req, ctx }) => saveProduct(ctx, await body(req, productInput)) },
-  { method: 'GET', path: 'catalog/import-template', handler: async ({ ctx }) => file(await importTemplate(ctx), XLSX, 'plantilla-productos.xlsx') },
-  { method: 'POST', path: 'catalog/import', handler: async ({ req, ctx }) => {
+  { method: 'GET', path: 'catalog/import-template', module: 'bulkImport', handler: async ({ ctx }) => file(await importTemplate(ctx), XLSX, 'plantilla-productos.xlsx') },
+  { method: 'POST', path: 'catalog/import', module: 'bulkImport', handler: async ({ req, ctx }) => {
     if (Number(req.headers.get('content-length') ?? 0) > 4_000_000) throw new AppError('El archivo supera 4 MB', 413);
     const form = await req.formData();
     const upload = form.get('file');
     if (!(upload instanceof File) || upload.size > 4_000_000) throw new AppError('Adjunta un archivo .xlsx o .csv de hasta 4 MB');
     return importProducts(ctx, { file: Buffer.from(await upload.arrayBuffer()), filename: upload.name, branchId: String(form.get('branchId')), dryRun: form.get('dryRun') !== 'false' });
   } },
-  { method: 'GET', path: 'inventory/kardex', handler: async ({ ctx, query }) => q.kardex(ctx, range.parse(query)) },
+  { method: 'GET', path: 'inventory/kardex', module: 'kardex', handler: async ({ ctx, query }) => q.kardex(ctx, range.parse(query)) },
 
   // ── Comprobantes de compra ──
-  { method: 'POST', path: 'purchases/scan', handler: async ({ req, ctx }) => {
+  { method: 'POST', path: 'purchases/scan', module: ['stockIn', 'purchaseScan'], handler: async ({ req, ctx }) => {
     const tooBig = new AppError('El archivo debe pesar como máximo 4 MB', 413, 'FILE_TOO_LARGE');
     if (Number(req.headers.get('content-length') ?? 0) > MAX_SCAN_BYTES + 100_000) throw tooBig;
     const form = await req.formData().catch(() => { throw new AppError('Adjunta un archivo'); });
@@ -97,21 +97,21 @@ export const routes: Route[] = [
     if (upload.size > MAX_SCAN_BYTES) throw tooBig;
     return scanPurchase(ctx, { branchId: String(form.get('branchId') ?? ''), data: Buffer.from(await upload.arrayBuffer()), fileName: upload.name });
   } },
-  { method: 'GET', path: 'purchases/check', handler: async ({ ctx, query }) => {
+  { method: 'GET', path: 'purchases/check', module: 'stockIn', handler: async ({ ctx, query }) => {
     const text = z.string().max(20).default('');
     return checkPurchase(ctx, z.object({ supplierRuc: text, docType: text, series: text, number: text }).parse(query));
   } },
-  { method: 'GET', path: 'purchases/:id/file', handler: async ({ ctx, params }) => {
+  { method: 'GET', path: 'purchases/:id/file', module: 'stockIn', handler: async ({ ctx, params }) => {
     const f = await purchaseFile(ctx, params.id);
     return file(f.data, f.mimeType, encodeURIComponent(f.fileName));
   } },
 
   // ── Ventas y caja ──
-  { method: 'GET', path: 'sales', handler: async ({ ctx, query }) => q.listSales(ctx, range.parse(query)) },
-  { method: 'GET', path: 'sales/:id', handler: async ({ ctx, params }) => q.saleDetail(ctx, params.id) },
-  { method: 'GET', path: 'vouchers/:code', handler: async ({ ctx, params }) => q.findVoucher(ctx, params.code) },
-  { method: 'GET', path: 'cash', handler: async ({ ctx, query }) => q.cashSessions(ctx, range.parse(query)) },
-  { method: 'POST', path: 'cash/:id/review', handler: async ({ ctx, params }) => q.reviewCash(ctx, params.id) },
+  { method: 'GET', path: 'sales', module: 'pos', handler: async ({ ctx, query }) => q.listSales(ctx, range.parse(query)) },
+  { method: 'GET', path: 'sales/:id', module: 'pos', handler: async ({ ctx, params }) => q.saleDetail(ctx, params.id) },
+  { method: 'GET', path: 'vouchers/:code', module: 'pos', handler: async ({ ctx, params }) => q.findVoucher(ctx, params.code) },
+  { method: 'GET', path: 'cash', module: 'cash', handler: async ({ ctx, query }) => q.cashSessions(ctx, range.parse(query)) },
+  { method: 'POST', path: 'cash/:id/review', module: 'cash', handler: async ({ ctx, params }) => q.reviewCash(ctx, params.id) },
   { method: 'GET', path: 'notices', handler: async ({ ctx }) => q.listNotices(ctx) },
   { method: 'POST', path: 'notices/:id/resolve', handler: async ({ ctx, params }) => q.resolveNotice(ctx, params.id) },
 
@@ -126,9 +126,9 @@ export const routes: Route[] = [
   { method: 'POST', path: 'sunat', handler: async ({ req, ctx }) => admin.saveSunat(ctx, await body(req, admin.sunatInput)) },
 
   // ── Reportes y agente ──
-  { method: 'GET', path: 'dashboard', handler: async ({ ctx, query }) =>
+  { method: 'GET', path: 'dashboard', module: 'dashboard', handler: async ({ ctx, query }) =>
     dashboard(ctx, z.object({ branchId: z.string().optional(), days: z.coerce.number().int().optional() }).parse(query)) },
-  { method: 'GET', path: 'reports/:type', handler: async ({ ctx, params, query }) => {
+  { method: 'GET', path: 'reports/:type', module: 'reports', handler: async ({ ctx, params, query }) => {
     if (!(params.type in REPORTS)) throw notFound('Reporte');
     const report = await buildReport(ctx, params.type as ReportType, range.parse(query));
     if (query.format === 'xlsx') return file(await toXlsx(report), XLSX, `${params.type}.xlsx`);

@@ -22,6 +22,8 @@ export const payloads = {
     cashSessionId: id.nullish(),
     customer: z.object({ id, name: z.string().trim().min(1).max(120), docNumber: text.default(''), phone: text.default(''), email: text.default('') }).nullish(),
     customerId: ref.nullish(),
+    /** Comprobante electrónico pedido. Sin él, la venta es un comprobante interno. */
+    fiscalDoc: z.enum(['BOLETA', 'FACTURA']).nullish(),
     items: z.array(z.object({ variantId: ref, quantity: qty, unitPrice: amount, discount: amount.default(0), lotId: ref.nullish() })).min(1).max(200),
     payments: z.array(z.object({ method: paymentMethod, amount, reference: text.default('') })).max(10),
   }),

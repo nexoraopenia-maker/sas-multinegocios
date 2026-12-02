@@ -13,7 +13,7 @@ import { parseFeatures } from '@/shared/features';
 import { REPORTS, type ReportType } from '@/shared/reports';
 import { isEan13 } from '@/shared/codes';
 import { addDays, todayISO } from '@/shared/stock';
-import { makeBusiness, makeProduct, makeRegister, makeUser, must, run, stockOf, type Business } from './helpers';
+import { makeBusiness, makeProduct, makeRegister, makeUser, must, run, stockOf, TEST_CERTIFICATE, TEST_CERTIFICATE_PASSWORD, type Business } from './helpers';
 
 describe('kárdex, inventario, caja y traslados', () => {
   let b: Business;
@@ -179,16 +179,19 @@ describe('kárdex, inventario, caja y traslados', () => {
   });
 
   it('SUNAT es un adicional: apagado por defecto y los secretos se guardan cifrados', async () => {
-    const input = { ruc: '20123456789', solUser: 'USUARIO', solPassword: 'secreto-sol', certificateBase64: 'A'.repeat(200), certificatePassword: 'secreto-cert', environment: 'BETA' as const };
+    const input = { ruc: '20123456789', solUser: 'USUARIO', solPassword: 'secreto-sol', certificateBase64: TEST_CERTIFICATE, certificatePassword: TEST_CERTIFICATE_PASSWORD, certificateExpiresAt: addDays(todayISO(), 365), environment: 'BETA' as const };
     await expect(saveSunat(b.admin, input)).rejects.toThrow('no está habilitada');
     await updateFeatures(b.root, b.tenantId, parseFeatures({ sunat: true }));
     const ctx = (await authenticate(b.adminAuth.token)).ctx!;
     await saveSunat(ctx, input);
     const row = await withTenant(b.tenantId, (tx) => tx.sunatConfig.findUniqueOrThrow({ where: { tenantId: b.tenantId } }));
     expect(row.solPasswordEnc).not.toContain('secreto');
+    expect(row.certPasswordEnc).not.toContain(TEST_CERTIFICATE_PASSWORD);
+    expect(row.certificateEnc).not.toContain(TEST_CERTIFICATE.slice(0, 40));
     const register = await makeRegister(ctx, b.main);
     const v = await makeProduct(b);
     await must(ctx, register.deviceKey, 'sale.create', register.sale(v));
-    expect(await withTenant(b.tenantId, (tx) => tx.electronicDocument.count())).toBe(1);
+    // Una venta sin boleta ni factura pedida es un comprobante interno: no se encola nada.
+    expect(await withTenant(b.tenantId, (tx) => tx.electronicDocument.count())).toBe(0);
   });
 });

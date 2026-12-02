@@ -16,6 +16,7 @@ export default function Home() {
   const [tab, setTab] = useState<Tab | null>(null);
   const s = view!;
   const switches = alertSwitches(user.features, s.settings);
+  const m = user.features.modules;
   const canTransfer = user.features.multiBranch && can('transfer.request') && s.branches.length > 1;
 
   // Las alertas se calculan en el dispositivo, también sin conexión.
@@ -38,12 +39,12 @@ export default function Home() {
       <label className="check"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> Todas mis sucursales</label>
     )}>
       <div className="row">
-        {can('pos.sell') && <a className="btn primary big" href="/app/pos">🛒 Nueva venta</a>}
-        {can('cash.operate') && !s.cashSession && <a className="btn big" href="/app/caja?abrir=1">💵 Abrir caja</a>}
-        {can('stock.in') && <a className="btn big" href="/app/ingreso">📥 Ingresar mercadería</a>}
-        {can('stock.in') && user.features.aiAgent && <a className="btn big" href="/app/ingreso?ia=1">🤖 Escanear comprobante</a>}
+        {can('pos.sell') && m.pos && <a className="btn primary big" href="/app/pos">🛒 Nueva venta</a>}
+        {can('cash.operate') && m.cash && !s.cashSession && <a className="btn big" href="/app/caja?abrir=1">💵 Abrir caja</a>}
+        {can('stock.in') && m.stockIn && <a className="btn big" href="/app/ingreso">📥 Ingresar mercadería</a>}
+        {can('stock.in') && m.stockIn && m.purchaseScan && user.features.aiAgent && <a className="btn big" href="/app/ingreso?ia=1">🤖 Escanear comprobante</a>}
         {visible.some((c) => c.key === 'lowStock') && <a className="btn big" href="/app/inventario?f=low">📉 Reposición</a>}
-        {can('reports.view') && <a className="btn big" href="/app/reportes">📊 Reportes</a>}
+        {can('reports.view') && m.reports && <a className="btn big" href="/app/reportes">📊 Reportes</a>}
         {!!s.openNotices && <a className="btn big" href="/app/avisos">🔔 {s.openNotices} avisos para revisar</a>}
       </div>
       <div className="cards">
@@ -63,7 +64,7 @@ export default function Home() {
                 <tbody>{alerts.lowStock.map((a) => <tr key={a.variantId + a.branchId}><td><a href={`/app/kardex?v=${a.variantId}`}>{a.label}</a><small>{a.sku}</small></td><td>{branch(a.branchId)}</td><td className="num">{a.quantity}</td><td className="num">{a.minStock}</td>
                   {/* Reponer actúa sobre la sucursal activa. */}
                   <td>{a.branchId !== branchId ? <small>Cambia de sucursal</small> : <span className="row">
-                    {can('stock.in') && <a className="btn" href={`/app/ingreso?v=${a.variantId}`}>Ingresar</a>}
+                    {can('stock.in') && m.stockIn && <a className="btn" href={`/app/ingreso?v=${a.variantId}`}>Ingresar</a>}
                     {canTransfer && <a className="btn" href={`/app/traslados?v=${a.variantId}`}>Pedir traslado</a>}
                   </span>}</td></tr>)}</tbody>
               </table>
@@ -76,7 +77,7 @@ export default function Home() {
           </div>
         </>
       )}
-      {can('reports.view') && <Dashboard allBranches={all} />}
+      {can('reports.view') && m.dashboard && <Dashboard allBranches={all} />}
     </Page>
   );
 }

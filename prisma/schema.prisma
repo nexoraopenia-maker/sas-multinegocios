@@ -604,7 +604,7 @@ model SupervisorNotice {
   id         String    @id @default(uuid())
   tenantId   String
   branchId   String?
-  /// NEGATIVE_STOCK | PRICE_REVIEW | SYNC_REJECTED | TRANSFER_DIFFERENCE | CASH_REVIEW
+  /// NEGATIVE_STOCK | PRICE_REVIEW | SYNC_REJECTED | TRANSFER_DIFFERENCE | CASH_REVIEW | FISCAL_BLOCKED
   type       String
   message    String
   data       Json?
@@ -625,6 +625,8 @@ model SunatConfig {
   solPasswordEnc  String
   certificateEnc  String
   certPasswordEnc String
+  /// Último día de vigencia del certificado, ingresado al configurarlo.
+  certificateExpiresAt DateTime? @db.Date
   environment     String   @default("BETA")
   updatedAt       DateTime @updatedAt
 }

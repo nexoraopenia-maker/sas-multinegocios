@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { OPERATION_LABELS, payloads, type Operation, type OperationType } from '@/shared/operations';
 import type { Permission } from '@/shared/permissions';
-import { need, needBranch, type Ctx } from '../context';
+import type { ModuleKey } from '@/shared/modules';
+import { need, needBranch, needModule, type Ctx } from '../context';
 import { lock, withTenant } from '../db';
 import { AppError, isUniqueViolation } from '../errors';
 import { cashMovement, closeCash, openCash } from './cash';
@@ -12,21 +13,21 @@ import { notice } from './stock';
 import { cancelTransfer, receiveTransfer, requestTransfer, reviewTransfer, shipTransfer } from './transfers';
 import type { Handler } from './types';
 
-const registry: { [T in OperationType]: { permission: Permission; run: Handler<T> } } = {
-  'sale.create': { permission: 'pos.sell', run: createSale },
-  'sale.void': { permission: 'sale.void', run: voidSale },
-  'sale.return': { permission: 'sale.return', run: returnSale },
-  'stock.in': { permission: 'stock.in', run: stockIn },
-  'adjustment.request': { permission: 'stock.adjust.request', run: requestAdjustment },
-  'adjustment.review': { permission: 'stock.adjust.approve', run: reviewAdjustment },
+const registry: { [T in OperationType]: { permission: Permission; module?: ModuleKey; run: Handler<T> } } = {
+  'sale.create': { permission: 'pos.sell', module: 'pos', run: createSale },
+  'sale.void': { permission: 'sale.void', module: 'pos', run: voidSale },
+  'sale.return': { permission: 'sale.return', module: 'pos', run: returnSale },
+  'stock.in': { permission: 'stock.in', module: 'stockIn', run: stockIn },
+  'adjustment.request': { permission: 'stock.adjust.request', module: 'adjustments', run: requestAdjustment },
+  'adjustment.review': { permission: 'stock.adjust.approve', module: 'adjustments', run: reviewAdjustment },
   'transfer.request': { permission: 'transfer.request', run: requestTransfer },
   'transfer.review': { permission: 'transfer.approve', run: reviewTransfer },
   'transfer.cancel': { permission: 'transfer.request', run: cancelTransfer },
   'transfer.ship': { permission: 'transfer.operate', run: shipTransfer },
   'transfer.receive': { permission: 'transfer.operate', run: receiveTransfer },
-  'cash.open': { permission: 'cash.operate', run: openCash },
-  'cash.movement': { permission: 'cash.operate', run: cashMovement },
-  'cash.close': { permission: 'cash.operate', run: closeCash },
+  'cash.open': { permission: 'cash.operate', module: 'cash', run: openCash },
+  'cash.movement': { permission: 'cash.operate', module: 'cash', run: cashMovement },
+  'cash.close': { permission: 'cash.operate', module: 'cash', run: closeCash },
 };
 
 export interface OpResult { id: string; status: 'APPLIED' | 'REJECTED'; error?: string; result?: object; duplicate?: boolean }
@@ -65,6 +66,7 @@ export async function processOperation(ctx: Ctx, deviceKey: string, op: Operatio
       if (row) return previous(row);
       const entry = registry[op.type];
       need(ctx, entry.permission);
+      if (entry.module) needModule(ctx, entry.module);
       const payload = payloads[op.type].parse(op.payload);
       const result = await (entry.run as Handler<OperationType>)(tx, ctx, payload as never, { time, deviceKey, opId: op.id });
       await tx.syncOperation.create({ data: { ...base, status: 'APPLIED', result } });

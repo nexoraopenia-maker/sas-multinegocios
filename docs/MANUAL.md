@@ -65,6 +65,8 @@ Todo lo anterior, además:
   4. Genera las etiquetas desde el aviso de confirmación.
   - Un comprobante ya ingresado (mismo RUC, tipo, serie y número) o un archivo ya usado se bloquea. El archivo original queda guardado como respaldo.
   - Cada lectura consume del mismo límite de IA que el asistente.
+- **Módulos y botones:** cada negocio ve solo lo que el SuperAdmin le habilitó (ventas, caja, ingreso, ajustes, kárdex, reportes, carga masiva, panel de indicadores y escaneo con IA, además de traslados, asistente y SUNAT). Lo apagado desaparece del menú y el servidor lo rechaza aunque se escriba la dirección. Ni el administrador del negocio puede activarlo: se pide al proveedor.
+- **Boleta y factura electrónicas:** al cobrar aparece *Comprobante* si tu cuenta tiene SUNAT. Requieren un certificado digital **vigente** (Configuración → SUNAT: archivo, contraseña y fecha de vencimiento). Sin él, las opciones aparecen deshabilitadas con el motivo y la venta sigue como comprobante interno; en caja y en inventario todo funciona igual. La factura necesita el RUC del cliente. La emisión a SUNAT aún no está implementada: los comprobantes quedan en cola.
 - **Accesos rápidos:** abrir caja desde Vender, montos rápidos de apertura, crear sucursal desde Traslados, filtros de stock en Inventario y botones de reposición en las alertas.
 - **SUNAT** (si está activado): puedes guardar el certificado; **la emisión electrónica aún no está disponible**. Los comprobantes que imprime el sistema son internos, sin valor tributario.
 
@@ -73,6 +75,7 @@ Todo lo anterior, además:
 - **Cuentas:** métricas globales y estado de sincronización de cada negocio.
 - **Nueva cuenta:** nombre, rubro, correo (p. ej. `paul@admin.pe`) y contraseña inicial. Se crean la sucursal *Principal* y categorías según el rubro.
 - **Dentro de una cuenta:**
+  - *Módulos:* casillas por cuenta para habilitar o quitar funciones del negocio; los marcados «nuevo» nacen apagados.
   - *Funciones y límites:* alertas, multisucursal, agente IA (límite en US$ —1 por defecto— o en tokens), SUNAT, máximo de sucursales y usuarios. No hay planes.
   - *Consumo de IA:* detalle por consulta; *Reiniciar consumo* empieza de cero.
   - *Usuarios:* restablecer contraseñas.

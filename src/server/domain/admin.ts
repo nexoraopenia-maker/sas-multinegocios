@@ -6,7 +6,11 @@ import { lock, withTenant } from '../db';
 import { AppError, conflict, isUniqueViolation, notFound } from '../errors';
 import { assertPasswordPolicy, hashPassword } from '../password';
 import { readSettings } from './queries';
+import { fiscalStatus } from '@/shared/fiscal';
+import { todayISO } from '@/shared/stock';
+import { assertCertificate } from '../sunat/certificate';
 import { encryptSecret } from '../sunat/crypto';
+import { loadFiscalFacts } from './fiscal';
 
 export const settingsInput = z.object({
   legalName: z.string().trim().max(150), taxId: z.string().trim().max(15), ticketFooter: z.string().trim().max(200),
@@ -134,7 +138,9 @@ export async function saveUser(ctx: Ctx, input: z.infer<typeof userInput>) {
 
 export const sunatInput = z.object({
   ruc: z.string().regex(/^\d{11}$/, 'RUC de 11 dígitos'), solUser: z.string().min(1).max(30), solPassword: z.string().min(1).max(60),
-  certificateBase64: z.string().min(100).max(200_000), certificatePassword: z.string().max(100), environment: z.enum(['BETA', 'PRODUCCION']),
+  certificateBase64: z.string().min(100).max(200_000), certificatePassword: z.string().max(100),
+  /** Último día de vigencia del certificado (AAAA-MM-DD). */
+  certificateExpiresAt: z.string().date('Indica la fecha de vencimiento del certificado'), environment: z.enum(['BETA', 'PRODUCCION']),
 });
 
 export async function getSunat(ctx: Ctx) {
@@ -143,20 +149,22 @@ export async function getSunat(ctx: Ctx) {
   return withTenant(ctx.tenantId, async (tx) => {
     const c = await tx.sunatConfig.findUnique({ where: { tenantId: ctx.tenantId } });
     const queued = await tx.electronicDocument.count({ where: { tenantId: ctx.tenantId, status: 'QUEUED' } });
-    return { configured: !!c, ruc: c?.ruc ?? '', solUser: c?.solUser ?? '', environment: c?.environment ?? 'BETA', queued };
+    return { configured: !!c, ruc: c?.ruc ?? '', solUser: c?.solUser ?? '', environment: c?.environment ?? 'BETA', queued, certificateExpiresAt: c?.certificateExpiresAt?.toISOString().slice(0, 10) ?? '', fiscal: fiscalStatus(await loadFiscalFacts(tx, ctx)) };
   });
 }
 
 export async function saveSunat(ctx: Ctx, input: z.infer<typeof sunatInput>) {
   need(ctx, 'settings.manage');
   needFeature(ctx, 'sunat');
+  if (input.certificateExpiresAt < todayISO()) throw new AppError('El certificado ya venció: carga uno vigente.', 400, 'BAD_CERTIFICATE');
+  assertCertificate(input.certificateBase64, input.certificatePassword);
   const data = {
-    ruc: input.ruc, solUser: input.solUser, environment: input.environment,
+    ruc: input.ruc, solUser: input.solUser, environment: input.environment, certificateExpiresAt: new Date(`${input.certificateExpiresAt}T00:00:00Z`),
     solPasswordEnc: encryptSecret(input.solPassword), certificateEnc: encryptSecret(input.certificateBase64), certPasswordEnc: encryptSecret(input.certificatePassword),
   };
   await withTenant(ctx.tenantId, async (tx) => {
     await tx.sunatConfig.upsert({ where: { tenantId: ctx.tenantId }, create: { ...data, tenantId: ctx.tenantId }, update: data });
-    await audit(tx, ctx, 'sunat.configure', 'SunatConfig', ctx.tenantId, { ruc: input.ruc, environment: input.environment });
+    await audit(tx, ctx, 'sunat.configure', 'SunatConfig', ctx.tenantId, { ruc: input.ruc, environment: input.environment, certificateExpiresAt: input.certificateExpiresAt });
   });
   return { ok: true };
 }

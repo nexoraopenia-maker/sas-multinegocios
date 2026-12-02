@@ -43,7 +43,7 @@ function fake(output: Extraction | string, options: { status?: string; fail?: Er
 describe('escaneo de comprobantes', () => {
   let a: Business, other: Business, variant: string;
   const ctxOf = async (b: Business) => (await authenticate(b.adminAuth.token)).ctx!;
-  const features = (b: Business, over: object) => updateFeatures(b.root, b.tenantId, parseFeatures({ aiAgent: true, aiLimitValue: 1, ...over }));
+  const features = (b: Business, over: object) => updateFeatures(b.root, b.tenantId, parseFeatures({ aiAgent: true, aiLimitValue: 1, modules: { purchaseScan: true }, ...over }));
   const scan = async (client: VisionClient, data = jpeg()) => scanPurchase(await ctxOf(a), { branchId: a.main, data, fileName: 'factura.jpg' }, client);
   const spent = () => spentSince(a.tenantId, new Date(0));
   const stockIn = (scanId: string, number: string, over: object = {}) => ({

@@ -1,7 +1,8 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { authenticate, SESSION_COOKIE, type AuthInfo } from '../auth';
-import type { Ctx } from '../context';
+import type { ModuleKey } from '@/shared/modules';
+import { needModule, type Ctx } from '../context';
 import { AppError, isUniqueViolation } from '../errors';
 
 export interface RouteArgs { req: NextRequest; params: Record<string, string>; auth: AuthInfo; ctx: Ctx; token: string; query: Record<string, string> }
@@ -10,6 +11,8 @@ export interface Route {
   path: string;
   /** public: sin sesión. any: sesión válida aunque deba cambiar la contraseña. business (por defecto). */
   access?: 'public' | 'any' | 'business';
+  /** Módulo(s) que el SuperAdmin debe haber habilitado para el negocio. */
+  module?: ModuleKey | ModuleKey[];
   handler: (args: RouteArgs) => Promise<unknown>;
 }
 
@@ -76,6 +79,7 @@ export async function dispatch(routes: Route[], req: NextRequest, parts: string[
       if (access === 'business') {
         if (auth.mustChangePassword) throw new AppError('Debes cambiar tu contraseña', 403, 'PASSWORD_CHANGE_REQUIRED');
         if (!auth.ctx) throw new AppError('Esta sección es para usuarios de un negocio', 403, 'FORBIDDEN');
+        if (route.module) needModule(auth.ctx, ...[route.module].flat());
       }
     }
     const result = await route.handler({ req, params, token, auth: auth!, ctx: auth?.ctx as Ctx, query: Object.fromEntries(req.nextUrl.searchParams) });

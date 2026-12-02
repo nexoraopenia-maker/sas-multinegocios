@@ -5,6 +5,7 @@ import { need, needBranch, type Ctx } from '../context';
 import { withTenant, type Tx } from '../db';
 import { notFound, forbidden } from '../errors';
 import { expectedTotals } from './cash';
+import { loadFiscalFacts } from './fiscal';
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 const day = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
@@ -50,7 +51,7 @@ export async function buildSnapshot(ctx: Ctx, branchId: string, deviceKey: strin
       ? await tx.supervisorNotice.count({ where: { tenantId, resolvedAt: null, OR: [{ branchId: null }, { branchId: { in: ctx.branchIds } }] } })
       : 0;
     return {
-      takenAt: new Date().toISOString(), branchId, settings, openNotices,
+      takenAt: new Date().toISOString(), branchId, settings, openNotices, fiscal: await loadFiscalFacts(tx, ctx),
       branches: branches.map((b) => ({ id: b.id, code: b.code, name: b.name, address: b.address, active: b.active })),
       categories: categories.map((c) => ({ id: c.id, name: c.name, tracksExpiry: c.tracksExpiry, attributes: c.attributes as unknown as AttributeDef[] })),
       products: products.map((p) => ({ id: p.id, categoryId: p.categoryId, name: p.name, brand: p.brand, description: p.description, tracksExpiry: p.tracksExpiry, attributes: p.attributes as AttributeValues, active: p.active })),

@@ -1,6 +1,7 @@
 import { notFound } from 'next/navigation';
 import { accountDetail } from '@/server/platform';
 import { FEATURE_LABELS } from '@/shared/features';
+import { MODULE_DEFS, MODULE_KEYS } from '@/shared/modules';
 import { ROLE_LABELS } from '@/shared/permissions';
 import { ActionForm } from '../../ActionForm';
 import { backupAction, deleteAction, featuresAction, passwordAction, resetAiAction, statusAction } from '../../actions';
@@ -24,6 +25,12 @@ export default async function Account({ params }: { params: Promise<{ id: string
           <ActionForm action={featuresAction} submit="Guardar cambios">
             {hidden}
             {(['alertExpiry', 'alertLowStock', 'multiBranch', 'aiAgent', 'sunat'] as const).map((k) => <label key={k} className="check"><input type="checkbox" name={k} defaultChecked={a.features[k]} /> {FEATURE_LABELS[k]}{k === 'sunat' && ' (emisión aún no implementada)'}</label>)}
+            <fieldset className="stack">
+              <legend>Módulos del negocio (solo tú los habilitas)</legend>
+              {MODULE_KEYS.map((k) => (
+                <label key={k} className="check"><input type="checkbox" name={`module_${k}`} defaultChecked={a.features.modules[k]} /> <span>{MODULE_DEFS[k].label}{!MODULE_DEFS[k].on && <span className="tag info">nuevo</span>}<small>{MODULE_DEFS[k].hint}</small></span></label>
+              ))}
+            </fieldset>
             <div className="grid2">
               <label className="field"><span>{FEATURE_LABELS.aiLimitType}</span><select name="aiLimitType" defaultValue={a.features.aiLimitType}><option value="USD">Dólares (US$)</option><option value="TOKENS">Tokens</option></select></label>
               <label className="field"><span>{FEATURE_LABELS.aiLimitValue}</span><input name="aiLimitValue" type="number" step="0.01" min="0" required defaultValue={a.features.aiLimitValue} /></label>

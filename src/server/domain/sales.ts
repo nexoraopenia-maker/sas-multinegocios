@@ -4,10 +4,12 @@ import { variantLabel } from '@/shared/snapshot';
 import type { AttributeValues } from '@/shared/attributes';
 import type { Payload } from '@/shared/operations';
 import { receiptNumber } from '@/shared/codes';
+import { FISCAL_DOCS, fiscalStatus } from '@/shared/fiscal';
 import { audit } from '../audit';
 import { needBranch, type Ctx } from '../context';
 import { lock } from '../db';
 import { AppError, conflict, notFound } from '../errors';
+import { loadFiscalFacts } from './fiscal';
 import { addMovements, allocateOut, assertLot, getVariants, notice, type MovementInput } from './stock';
 import type { Handler } from './types';
 
@@ -68,7 +70,7 @@ export const createSale: Handler<'sale.create'> = async (tx, ctx, p, meta) => {
     const session = await tx.cashSession.findFirst({ where: { tenantId: ctx.tenantId, id: p.cashSessionId, branchId: p.branchId } });
     if (session) cashSessionId = session.id;
     if (!session || session.closedAt) reviews.push('La venta llegó sin una caja abierta válida');
-  } else reviews.push('Venta registrada sin caja abierta');
+  } else if (ctx.features.modules.cash) reviews.push('Venta registrada sin caja abierta');
 
   let customerId: string | null = null;
   if (p.customer) {
@@ -122,10 +124,28 @@ export const createSale: Handler<'sale.create'> = async (tx, ctx, p, meta) => {
   if (reviews.length) {
     await notice(tx, ctx.tenantId, 'PRICE_REVIEW', `Revisar venta ${receiptNumber(p.series, p.number)}: ${reviews.join('; ')}`, p.branchId, { saleId: p.saleId });
   }
-  if (ctx.features.sunat && (await tx.sunatConfig.findUnique({ where: { tenantId: ctx.tenantId } }))) {
-    await tx.electronicDocument.create({ data: { tenantId: ctx.tenantId, saleId: p.saleId, docType: '03', detail: 'En cola: envío a SUNAT pendiente de implementación' } });
+
+  // Solo se encola un comprobante electrónico si se pidió Y el negocio tiene certificado vigente.
+  // Si no, la venta (que ya ocurrió) se conserva como comprobante interno y se avisa al supervisor.
+  let fiscal: 'NONE' | 'QUEUED' | 'BLOCKED' = 'NONE';
+  let fiscalReason = '';
+  if (p.fiscalDoc) {
+    const status = fiscalStatus(await loadFiscalFacts(tx, ctx));
+    const buyer = customerId ? (await tx.customer.findFirst({ where: { tenantId: ctx.tenantId, id: customerId } }))?.docNumber ?? '' : '';
+    if (!status.ready) fiscalReason = status.message;
+    else if (p.fiscalDoc === 'FACTURA' && !/^\d{11}$/.test(buyer.trim())) fiscalReason = 'La factura requiere el RUC del cliente (11 dígitos).';
+    if (fiscalReason) {
+      fiscal = 'BLOCKED';
+      await notice(tx, ctx.tenantId, 'FISCAL_BLOCKED',
+        `Venta ${receiptNumber(p.series, p.number)}: no se pudo emitir ${FISCAL_DOCS[p.fiscalDoc].label.toLowerCase()}. ${fiscalReason} Quedó como comprobante interno.`, p.branchId, { saleId: p.saleId });
+    } else {
+      await tx.electronicDocument.create({
+        data: { tenantId: ctx.tenantId, saleId: p.saleId, docType: FISCAL_DOCS[p.fiscalDoc].code, detail: 'En cola: envío a SUNAT pendiente de implementación' },
+      });
+      fiscal = 'QUEUED';
+    }
   }
-  return { saleId: p.saleId, receipt: receiptNumber(p.series, p.number), total: totals.total };
+  return { saleId: p.saleId, receipt: receiptNumber(p.series, p.number), total: totals.total, fiscal, fiscalReason };
 };
 
 async function openSession(tx: Parameters<Handler<'sale.void'>>[0], ctx: Ctx, id: string | null | undefined, branchId: string) {

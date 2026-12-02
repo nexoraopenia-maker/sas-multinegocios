@@ -136,3 +136,5 @@ docs/              despliegue y manual
 - Tabla de negocio nueva: `tenantId`, política RLS, `GRANT` y, si aplica, añadirla a `BACKUP_MODELS` (`src/server/platform.ts`).
 - Mutación nueva de stock, ventas o caja: definirla en `src/shared/operations.ts`, registrarla en `src/server/domain/sync.ts` y reflejarla en `src/client/local.ts`.
 - Navegación interna de la app con `<a href>` (se resuelve desde la caché sin red).
+- **Módulo o botón nuevo:** declararlo en `MODULE_DEFS` (`src/shared/modules.ts`) con `on: false` (nace apagado; solo el SuperAdmin lo habilita), proteger sus rutas con `module` en la tabla de rutas y sus operaciones con `module` en `sync.ts`, ocultarlo en menú, páginas y botones, y sumarlo a `tests/modules-fiscal.test.ts`. Ocultar en la interfaz no basta: el servidor debe rechazarlo.
+- **Emisión fiscal:** toda boleta o factura electrónica pasa por `fiscalStatus` / `assertFiscalReady` (`src/shared/fiscal.ts`, `src/server/domain/fiscal.ts`). Sin función activa y certificado vigente se bloquea la emisión, nunca la venta interna.
