@@ -1,12 +1,13 @@
 import { randomBytes } from 'node:crypto';
 import { money, round2, round3, saleTotals } from '@/shared/money';
+import { wholesaleApplies } from '@/shared/pricing';
 import { variantLabel } from '@/shared/snapshot';
 import type { AttributeValues } from '@/shared/attributes';
 import type { Payload } from '@/shared/operations';
 import { receiptNumber } from '@/shared/codes';
 import { FISCAL_DOCS, fiscalStatus } from '@/shared/fiscal';
 import { audit } from '../audit';
-import { needBranch, type Ctx } from '../context';
+import { need, needBranch, needModule, type Ctx } from '../context';
 import { lock } from '../db';
 import { AppError, conflict, notFound } from '../errors';
 import { loadFiscalFacts } from './fiscal';
@@ -36,7 +37,10 @@ export const createSale: Handler<'sale.create'> = async (tx, ctx, p, meta) => {
     if (!ctx.permissions.has('pos.discount') && item.discount > round2((gross * Number(settings.maxSellerDiscountPct)) / 100) + 0.01) {
       throw new AppError(`Descuento mayor al permitido (${Number(settings.maxSellerDiscountPct)}%) en ${v.product.name}`, 403, 'DISCOUNT_LIMIT');
     }
-    if (Math.abs(item.unitPrice - Number(v.price)) > 0.001 && !ctx.permissions.has('prices.manage')) {
+    // Precio por mayor/caja: válido solo con el módulo activo y al alcanzar la cantidad mínima.
+    const wholesaleOk = ctx.features.modules.wholesale && v.wholesalePrice != null && Math.abs(item.unitPrice - Number(v.wholesalePrice)) <= 0.001
+      && wholesaleApplies({ price: Number(v.price), wholesalePrice: Number(v.wholesalePrice), wholesaleMinQty: v.wholesaleMinQty == null ? null : Number(v.wholesaleMinQty) }, item.quantity);
+    if (!wholesaleOk && Math.abs(item.unitPrice - Number(v.price)) > 0.001 && !ctx.permissions.has('prices.manage')) {
       // Venta sin conexión con un precio anterior: se acepta si ese precio estuvo vigente y se marca para revisión.
       const known = await tx.priceHistory.findFirst({
         where: { tenantId: ctx.tenantId, variantId: v.id, price: item.unitPrice },
@@ -55,7 +59,16 @@ export const createSale: Handler<'sale.create'> = async (tx, ctx, p, meta) => {
 
   const totals = saleTotals(p.items);
   const paid = round2(p.payments.reduce((s, x) => s + x.amount, 0));
-  if (Math.abs(paid - totals.total) > 0.001) throw new AppError(`Los pagos (${money(paid)}) no coinciden con el total (${money(totals.total)})`);
+  const creditBalance = p.credit ? round2(totals.total - paid) : 0;
+  if (p.credit) {
+    // Venta al crédito: la habilita el SuperAdmin (módulo), exige permiso y un cliente identificado.
+    needModule(ctx, 'credit');
+    need(ctx, 'credit.sell');
+    if (!p.customer && !p.customerId) throw new AppError('La venta al crédito requiere un cliente');
+    if (creditBalance < 0.01) throw new AppError('El pago cubre el total: registra la venta al contado');
+    if (p.payments.some((x) => x.method === 'VOUCHER')) throw new AppError('No se combina un vale con una venta al crédito');
+    if (p.credit.dueDate && p.credit.dueDate < meta.time.toISOString().slice(0, 10)) throw new AppError('La fecha de vencimiento del crédito ya pasó');
+  } else if (Math.abs(paid - totals.total) > 0.001) throw new AppError(`Los pagos (${money(paid)}) no coinciden con el total (${money(totals.total)})`);
 
   for (const pay of p.payments.filter((x) => x.method === 'VOUCHER')) {
     const used = await tx.voucher.updateMany({
@@ -121,6 +134,15 @@ export const createSale: Handler<'sale.create'> = async (tx, ctx, p, meta) => {
     })));
   }
 
+  if (p.credit && customerId) {
+    await tx.receivable.create({
+      data: {
+        tenantId: ctx.tenantId, saleId: p.saleId, customerId, branchId: p.branchId, total: totals.total, balance: creditBalance,
+        dueDate: p.credit.dueDate ? new Date(`${p.credit.dueDate}T00:00:00Z`) : null,
+      },
+    });
+  }
+
   if (reviews.length) {
     await notice(tx, ctx.tenantId, 'PRICE_REVIEW', `Revisar venta ${receiptNumber(p.series, p.number)}: ${reviews.join('; ')}`, p.branchId, { saleId: p.saleId });
   }
@@ -145,7 +167,7 @@ export const createSale: Handler<'sale.create'> = async (tx, ctx, p, meta) => {
       fiscal = 'QUEUED';
     }
   }
-  return { saleId: p.saleId, receipt: receiptNumber(p.series, p.number), total: totals.total, fiscal, fiscalReason };
+  return { saleId: p.saleId, receipt: receiptNumber(p.series, p.number), total: totals.total, fiscal, fiscalReason, creditBalance };
 };
 
 async function openSession(tx: Parameters<Handler<'sale.void'>>[0], ctx: Ctx, id: string | null | undefined, branchId: string) {
@@ -180,6 +202,7 @@ export const voidSale: Handler<'sale.void'> = async (tx, ctx, p, meta) => {
       data: { tenantId: ctx.tenantId, saleId: sale.id, method: pay.method, amount: -Number(pay.amount), reference: pay.reference, cashSessionId, occurredAt: meta.time },
     });
   }
+  await tx.receivable.updateMany({ where: { tenantId: ctx.tenantId, saleId: sale.id }, data: { status: 'VOIDED', balance: 0 } });
   await tx.sale.update({ where: { id: sale.id }, data: { status: 'VOIDED', voidReason: p.reason, voidedBy: ctx.userId, voidedAt: meta.time } });
   await audit(tx, ctx, 'sale.void', 'Sale', sale.id, { reason: p.reason, total: Number(sale.total) });
   return { saleId: sale.id };
@@ -192,6 +215,8 @@ export const returnSale: Handler<'sale.return'> = async (tx, ctx, p: Payload<'sa
   await lock(tx, `branch:${ctx.tenantId}:${found.branchId}`);
   const sale = await tx.sale.findFirstOrThrow({ where: { tenantId: ctx.tenantId, id: p.saleId }, include: { items: true } });
   if (sale.status !== 'COMPLETED') throw conflict('La venta está anulada');
+  const owed = await tx.receivable.findFirst({ where: { tenantId: ctx.tenantId, saleId: sale.id, status: 'OPEN' } });
+  if (owed) throw conflict('La venta tiene saldo por cobrar: cóbralo o anula la venta antes de devolver');
   if (new Set(p.items.map((i) => i.saleItemId)).size !== p.items.length) throw new AppError('Líneas repetidas en la devolución');
   const cashSessionId = await openSession(tx, ctx, p.cashSessionId, sale.branchId);
   if (p.refundMethod === 'CASH' && !cashSessionId) throw new AppError('Abre la caja para devolver efectivo');

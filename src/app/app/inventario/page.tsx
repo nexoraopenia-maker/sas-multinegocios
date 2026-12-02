@@ -7,6 +7,7 @@ import { ScanButton } from '@/client/ui/Scanner';
 import { availableFilters, filterVariants, isStockFilter, STOCK_FILTERS, type StockFilter } from '@/shared/inventory-filters';
 import { money } from '@/shared/money';
 import { alertSwitches } from '@/shared/snapshot';
+import { nextExpiry } from '@/shared/stock';
 
 export default function Inventory() {
   const { view, branchId, can, user } = useStore();
@@ -42,11 +43,13 @@ export default function Inventory() {
         <thead><tr><th>Producto</th><th>Códigos</th><th className="num">Precio</th><th className="num">Stock aquí</th>{others.map((b) => <th key={b.id} className="num">{b.name}</th>)}</tr></thead>
         <tbody>{rows.slice(0, 300).map((i) => {
           const here = stockOf(s, branchId, i.variant.id);
+          const exp = i.product.tracksExpiry ? nextExpiry(s.lots, s.balances, branchId, i.variant.id) : null;
           return (
             <tr key={i.variant.id} className={i.variant.active && i.product.active ? '' : 'dim'}>
-              <td>{can('catalog.manage') ? <a href={`/app/producto?id=${i.product.id}`}>{i.label}</a> : i.label}<small>{s.categories.find((c) => c.id === i.product.categoryId)?.name}{!i.product.active || !i.variant.active ? ' · inactivo' : ''}</small></td>
+              <td>{can('catalog.manage') ? <a href={`/app/producto?id=${i.product.id}`}>{i.label}</a> : i.label}<small>{s.categories.find((c) => c.id === i.product.categoryId)?.name}{!i.product.active || !i.variant.active ? ' · inactivo' : ''}</small>
+                {exp && (exp.days < 0 ? <span className="tag danger">Vencido {exp.expiresAt}</span> : switches.expiring && exp.days <= switches.daysAhead ? <span className="tag warn">Vence en {exp.days} d ({exp.expiresAt})</span> : <small>Vence {exp.expiresAt}</small>)}</td>
               <td>{i.variant.sku}<small><a href={`/app/kardex?v=${i.variant.id}`}>{i.variant.barcode}</a></small></td>
-              <td className="num">{money(i.variant.price)}</td>
+              <td className="num">{money(i.variant.price)}{i.variant.wholesalePrice != null && <small>Mayor {money(i.variant.wholesalePrice)} desde {i.variant.wholesaleMinQty ?? 1}</small>}</td>
               <td className={`num ${i.variant.minStock > 0 && here <= i.variant.minStock ? 'warn-text' : ''}`}><b>{here}</b></td>
               {others.map((b) => <td key={b.id} className="num muted">{stockOf(s, b.id, i.variant.id)}</td>)}
             </tr>

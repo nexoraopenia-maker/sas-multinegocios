@@ -13,6 +13,8 @@ export interface ReceiptData {
   subtotal: number; discount: number; total: number; payments: { method: PaymentMethodT; amount: number }[]; change?: number; pending?: boolean;
   /** Estado del comprobante electrónico pedido, si se pidió uno. */
   fiscalNote?: string;
+  /** Venta al crédito: saldo pendiente de cobro. */
+  credit?: { balance: number; dueDate: string | null };
 }
 
 const asText = (r: ReceiptData, s: SettingsDto) => [
@@ -54,6 +56,7 @@ export function Receipt({ data, settings }: { data: ReceiptData; settings: Setti
           {data.discount > 0 && <div><dt>Descuento</dt><dd>-{money(data.discount)}</dd></div>}
           <div className="total"><dt>TOTAL</dt><dd>{money(data.total)}</dd></div>
           {data.payments.map((p, n) => <div key={n}><dt>{PAYMENT_LABELS[p.method]}</dt><dd>{money(p.amount)}</dd></div>)}
+          {data.credit && <div className="total"><dt>A CRÉDITO · saldo{data.credit.dueDate ? ` (vence ${data.credit.dueDate})` : ''}</dt><dd>{money(data.credit.balance)}</dd></div>}
           {!!data.change && <div><dt>Vuelto</dt><dd>{money(data.change)}</dd></div>}
         </dl>
         <footer>{settings.ticketFooter}<br /><small>Documento sin valor tributario.</small></footer>

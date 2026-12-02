@@ -44,7 +44,7 @@ Para el escaneo, además: activa *Agente de IA* en la cuenta y agrega en SuperAd
 
 ## 4. Actualizaciones
 
-> Esta versión añade las migraciones `20261128000000_purchase_scan` y `20261201000000_sunat_certificate_expiry`. Aplícalas **antes** de desplegar el código.
+> Esta versión añade las migraciones `20261128000000_purchase_scan`, `20261201000000_sunat_certificate_expiry` y `20261202000000_food_importer` (roles, precio por mayor y cuentas por cobrar). Aplícalas **antes** de desplegar el código.
 
 1. Aplica primero las migraciones nuevas: `npm run db:migrate` (con `DIRECT_URL` de producción).
 2. Despliega. Los dispositivos descargan la versión nueva al recargar con conexión.

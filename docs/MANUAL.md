@@ -84,3 +84,11 @@ Todo lo anterior, además:
 - **Auditoría:** historial de tus acciones y de cambios sensibles.
 
 Un equipo sin conexión se entera de una suspensión la próxima vez que se conecta.
+
+
+## Roles, mayor/menor y crédito
+
+- **Roles:** Administrador, Supervisor, Caja, Vendedor, Almacén y Reponedor. El reponedor consulta, escanea y pide reposición o mermas (las aprueba el supervisor); no tiene acceso a caja, SUNAT, precios ni costos.
+- **Precio por mayor / caja** (lo habilita el SuperAdmin): en la ficha del producto fija el precio por mayor y la cantidad mínima. En Vender elige *Menor* o *Mayor / caja*; «+ Caja» suma la cantidad mínima.
+- **Venta al crédito** (lo habilita el SuperAdmin): en el cobro elige *Crédito*, indica el cliente, la fecha de vencimiento y, si lo hay, lo entregado a cuenta. Los cobros se registran en *Cuentas por cobrar*; el efectivo entra a la caja abierta.
+- **Finanzas** e **Importaciones** aparecen solo si el SuperAdmin los activa. Importaciones aún no incluye funciones.

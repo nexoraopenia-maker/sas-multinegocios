@@ -1,0 +1,323 @@
+import { randomUUID } from 'node:crypto';
+import { NextRequest } from 'next/server';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { dispatch } from '@/server/api/http';
+import { routes } from '@/server/api/routes';
+import { authenticate } from '@/server/auth';
+import { disconnect, withTenant } from '@/server/db';
+import { saveProduct } from '@/server/domain/catalog';
+import { buildSnapshot } from '@/server/domain/queries';
+import { updateFeatures } from '@/server/platform';
+import { parseFeatures } from '@/shared/features';
+import { MODULE_DEFS, pageEnabled, type ModuleKey } from '@/shared/modules';
+import { BUSINESS_ROLES, permissionsFor, ROLE_LABELS } from '@/shared/permissions';
+import { missingForWholesale, priceFor, wholesaleApplies } from '@/shared/pricing';
+import { addDays, nextExpiry, todayISO } from '@/shared/stock';
+import { makeBusiness, makeProduct, makeRegister, makeUser, must, run, type Business } from './helpers';
+
+describe('roles operativos', () => {
+  it('existen caja, almacén y reponedor, con etiqueta', () => {
+    for (const r of ['ADMIN', 'CASHIER', 'WAREHOUSE', 'RESTOCKER'] as const) { expect(BUSINESS_ROLES).toContain(r); expect(ROLE_LABELS[r]).toBeTruthy(); }
+    expect(ROLE_LABELS.RESTOCKER).toBe('Reponedor');
+  });
+
+  it('el reponedor consulta, repone y pide mermas, pero no toca caja, SUNAT, precios, costos ni aprobaciones', () => {
+    const p = new Set(permissionsFor('RESTOCKER'));
+    for (const ok of ['catalog.view', 'alerts.view', 'transfer.request', 'transfer.operate', 'stock.adjust.request']) expect(p.has(ok as never), ok).toBe(true);
+    for (const no of ['cash.operate', 'cash.review', 'settings.manage', 'prices.manage', 'cost.view', 'stock.adjust.approve', 'transfer.approve', 'pos.sell', 'stock.in', 'users.manage', 'reports.view', 'credit.collect', 'finance.view']) {
+      expect(p.has(no as never), no).toBe(false);
+    }
+  });
+
+  it('caja cobra y administra su caja; almacén recibe mercadería pero no vende', () => {
+    const c = new Set(permissionsFor('CASHIER'));
+    expect(['pos.sell', 'cash.operate', 'credit.collect', 'credit.sell'].every((x) => c.has(x as never))).toBe(true);
+    expect(['stock.in', 'prices.manage', 'settings.manage', 'sale.void'].some((x) => c.has(x as never))).toBe(false);
+    const w = new Set(permissionsFor('WAREHOUSE'));
+    expect(['stock.in', 'catalog.manage', 'transfer.operate'].every((x) => w.has(x as never))).toBe(true);
+    expect(['pos.sell', 'cash.operate', 'settings.manage', 'stock.adjust.approve'].some((x) => w.has(x as never))).toBe(false);
+  });
+});
+
+describe('roles aplicados en el servidor', () => {
+  let a: Business, v: string;
+  beforeAll(async () => { a = await makeBusiness(); v = await makeProduct(a); });
+  afterAll(disconnect);
+
+  it('el reponedor no puede abrir caja, vender, ingresar mercadería ni aprobar; sí pedir una merma', async () => {
+    const r = (await makeUser(a.admin, 'RESTOCKER', [a.main, a.second])).ctx!;
+    const key = randomUUID();
+    for (const [type, payload] of [
+      ['cash.open', { cashSessionId: randomUUID(), branchId: a.main, openingAmount: 0 }],
+      ['stock.in', { branchId: a.main, items: [{ variantId: v, quantity: 1 }] }],
+      ['adjustment.review', { adjustmentId: randomUUID(), approve: true }],
+      ['transfer.review', { transferId: randomUUID(), approve: true }],
+    ] as const) {
+      const res = await run(r, key, type, payload).catch((e: Error) => ({ status: 'THROWN', error: e.message }));
+      expect(res.status, type).not.toBe('APPLIED');
+    }
+    const ok = await run(r, key, 'adjustment.request', { adjustmentId: randomUUID(), branchId: a.main, kind: 'WASTE', reason: 'Empaque dañado', items: [{ variantId: v, delta: -1 }] });
+    expect(ok.status).toBe('APPLIED');
+  });
+
+  it('el reponedor y el almacén no ven costos; la configuración fiscal queda cerrada', async () => {
+    const r = (await makeUser(a.admin, 'RESTOCKER', [a.main])).ctx!;
+    expect((await buildSnapshot(r, a.main, randomUUID())).variants.every((x) => x.cost === null)).toBe(true);
+    const req = (path: string, token: string) => dispatch(routes, new NextRequest(`http://localhost/api/${path}`, { headers: { cookie: `sid=${token}` } }), path.split('/'));
+    await updateFeatures(a.root, a.tenantId, { ...parseFeatures({}), sunat: true });
+    const restocker = await makeUser(a.admin, 'RESTOCKER', [a.main]);
+    const denied = await req('sunat', restocker.token);
+    expect(denied.status).toBe(403);
+    expect(((await denied.json()) as { code: string }).code).not.toBe('FEATURE_DISABLED');
+    expect((await req('users', restocker.token)).status).toBe(403);
+    expect((await req('sunat', a.adminAuth.token)).status).toBe(200);
+  });
+
+  it('el administrador puede crear usuarios con los roles nuevos y solo caja/vendedor reciben extras', async () => {
+    const c = await makeUser(a.admin, 'CASHIER', [a.main], ['pos.discount']);
+    expect(c.ctx!.permissions.has('pos.discount')).toBe(true);
+    const w = await makeUser(a.admin, 'WAREHOUSE', [a.main], ['pos.discount']);
+    expect(w.ctx!.permissions.has('pos.discount')).toBe(false);
+  });
+});
+
+describe('productos comestibles: lote y vencimiento opcionales', () => {
+  let a: Business;
+  beforeAll(async () => { a = await makeBusiness(); });
+
+  it('un producto sin vencimiento recibe stock sin lote ni fecha, y uno con lote lo conserva', async () => {
+    const plain = await makeProduct(a, { stock: 5 });
+    const snap = await buildSnapshot(a.admin, a.main, randomUUID());
+    expect(snap.lots.filter((l) => l.variantId === plain)).toHaveLength(0);
+    await must(a.admin, randomUUID(), 'stock.in', { branchId: a.main, items: [{ variantId: plain, quantity: 3, lotCode: 'L-001', expiresAt: addDays(todayISO(), 10) }] });
+    const after = await buildSnapshot(a.admin, a.main, randomUUID());
+    const lot = after.lots.find((l) => l.variantId === plain)!;
+    expect(lot.code).toBe('L-001');
+    expect(nextExpiry(after.lots, after.balances, a.main, plain)?.days).toBe(10);
+  });
+
+  it('un producto que controla vencimiento exige la fecha', async () => {
+    const v = await makeProduct(a, { categoryId: a.food, tracksExpiry: true, stock: 0 });
+    const bad = await run(a.admin, randomUUID(), 'stock.in', { branchId: a.main, items: [{ variantId: v, quantity: 1 }] });
+    expect(bad.status).toBe('REJECTED');
+  });
+
+  it('nextExpiry marca vencidos con días negativos', () => {
+    const lots = [{ id: 'l1', variantId: 'v', expiresAt: addDays(todayISO(), -2) }];
+    expect(nextExpiry(lots, [{ branchId: 'b', variantId: 'v', lotId: 'l1', quantity: 1 }], 'b', 'v')?.days).toBe(-2);
+    expect(nextExpiry(lots, [{ branchId: 'b', variantId: 'v', lotId: 'l1', quantity: 0 }], 'b', 'v')).toBeNull();
+  });
+});
+
+describe('precio por mayor / menor', () => {
+  const v = { price: 10, wholesalePrice: 8, wholesaleMinQty: 12 };
+  it('la regla compartida aplica el precio por mayor solo desde la cantidad mínima', () => {
+    expect(priceFor(v, 11, 'WHOLESALE')).toBe(10);
+    expect(priceFor(v, 12, 'WHOLESALE')).toBe(8);
+    expect(priceFor(v, 50, 'RETAIL')).toBe(10);
+    expect(wholesaleApplies({ price: 10 }, 99)).toBe(false);
+    expect(missingForWholesale(v, 5)).toBe(7);
+    expect(missingForWholesale(v, 12)).toBe(0);
+  });
+
+  describe('en el servidor', () => {
+    let a: Business, variantId: string, reg: Awaited<ReturnType<typeof makeRegister>>, cashier: Awaited<ReturnType<typeof makeUser>>;
+    const features = (wholesale: boolean) => updateFeatures(a.root, a.tenantId, { ...parseFeatures({}), modules: { ...parseFeatures({}).modules, wholesale } });
+    const reload = async () => (await authenticate(cashier.token)).ctx!;
+    beforeAll(async () => {
+      a = await makeBusiness();
+      variantId = await makeProduct(a, { price: 10, stock: 100 });
+      cashier = await makeUser(a.admin, 'CASHIER', [a.main]);
+      reg = await makeRegister(cashier.ctx!, a.main);
+    });
+    afterAll(disconnect);
+
+    const setWholesale = async (price: number | null, min?: number) => {
+      const current = (await withTenant(a.tenantId, (tx) => tx.variant.findFirstOrThrow({ where: { id: variantId } })));
+      const prod = await withTenant(a.tenantId, (tx) => tx.product.findFirstOrThrow({ where: { id: current.productId } }));
+      return saveProduct((await authenticate(a.adminAuth.token)).ctx!, {
+        id: prod.id, categoryId: prod.categoryId, name: prod.name, brand: '', description: '', tracksExpiry: false, attributes: {}, active: true,
+        variants: [{ id: variantId, sku: current.sku, barcode: current.barcode, attributes: {}, price: 10, minStock: 0, active: true, wholesalePrice: price, wholesaleMinQty: min }],
+      });
+    };
+
+    it('con el módulo apagado no se puede fijar ni usar el precio por mayor', async () => {
+      await expect(setWholesale(8, 12)).rejects.toMatchObject({ code: 'FEATURE_DISABLED' });
+      const r = await run(await reload(), reg.deviceKey, 'sale.create', reg.sale(variantId, 12, 8));
+      expect(r.status).toBe('REJECTED');
+      expect((await buildSnapshot(a.admin, a.main, randomUUID())).variants.find((x) => x.id === variantId)!.wholesalePrice).toBeNull();
+    });
+
+    it('con el módulo activo: se guarda, llega al dispositivo y se vende a precio por mayor desde la cantidad mínima', async () => {
+      await features(true);
+      await setWholesale(8, 12);
+      const snap = await buildSnapshot((await authenticate(cashier.token)).ctx!, a.main, randomUUID());
+      expect(snap.variants.find((x) => x.id === variantId)).toMatchObject({ wholesalePrice: 8, wholesaleMinQty: 12 });
+      const ctx = await reload();
+      expect((await run(ctx, reg.deviceKey, 'sale.create', reg.sale(variantId, 12, 8))).status).toBe('APPLIED');
+      const short = await run(ctx, reg.deviceKey, 'sale.create', reg.sale(variantId, 5, 8));
+      expect(short.status).toBe('REJECTED');
+      expect((await run(ctx, reg.deviceKey, 'sale.create', reg.sale(variantId, 5, 10))).status).toBe('APPLIED');
+    });
+
+    it('el precio por mayor no puede superar al unitario y requiere permiso de precios', async () => {
+      await expect(setWholesale(12, 12)).rejects.toThrow(/no puede superar/);
+      const warehouse = (await makeUser(a.admin, 'WAREHOUSE', [a.main])).ctx!;
+      const current = await withTenant(a.tenantId, (tx) => tx.variant.findFirstOrThrow({ where: { id: variantId }, include: { product: true } }));
+      await expect(saveProduct(warehouse, {
+        id: current.productId, categoryId: current.product.categoryId, name: current.product.name, brand: '', description: '', tracksExpiry: false, attributes: {}, active: true,
+        variants: [{ id: variantId, sku: current.sku, barcode: current.barcode, attributes: {}, price: 10, minStock: 0, active: true, wholesalePrice: 5, wholesaleMinQty: 1 }],
+      })).rejects.toMatchObject({ status: 403 });
+    });
+
+    it('apagar el módulo no impide editar el producto, pero el precio por mayor deja de ofrecerse', async () => {
+      await features(false);
+      await expect(setWholesale(undefined as unknown as null)).resolves.toBeTruthy();
+      const snap = await buildSnapshot(a.admin, a.main, randomUUID());
+      expect(snap.variants.find((x) => x.id === variantId)!.wholesalePrice).toBeNull();
+    });
+  });
+});
+
+describe('ventas al crédito y cuentas por cobrar', () => {
+  let a: Business, v: string, reg: Awaited<ReturnType<typeof makeRegister>>;
+  const customer = () => ({ id: randomUUID(), name: 'Bodega Los Andes', docNumber: '20123456789' });
+  const credit = (on: boolean) => updateFeatures(a.root, a.tenantId, { ...parseFeatures({}), modules: { ...parseFeatures({}).modules, credit: on } });
+  const ctx = async () => (await authenticate(a.adminAuth.token)).ctx!;
+  const creditSale = (qty: number, paid: number, extra: object = {}) => ({
+    ...reg.sale(v, qty, 10), payments: paid ? [{ method: 'YAPE' as const, amount: paid, reference: 'op-1' }] : [], customer: customer(),
+    credit: { dueDate: addDays(todayISO(), 15) }, ...extra,
+  });
+  beforeAll(async () => { a = await makeBusiness(); v = await makeProduct(a, { price: 10, stock: 500 }); reg = await makeRegister(a.admin, a.main); });
+  afterAll(disconnect);
+
+  it('con el módulo apagado se rechaza la venta al crédito y el cobro', async () => {
+    const r = await run(await ctx(), reg.deviceKey, 'sale.create', creditSale(10, 0));
+    expect(r.status).toBe('REJECTED');
+    expect(r.error).toMatch(/módulo/i);
+    expect((await run(await ctx(), reg.deviceKey, 'credit.pay', { paymentId: randomUUID(), saleId: randomUUID(), method: 'CASH', amount: 1, cashSessionId: reg.cashSessionId })).status).toBe('REJECTED');
+    expect(parseFeatures({}).modules.credit).toBe(false);
+  });
+
+  it('crea la cuenta por cobrar, mueve stock y registra abonos hasta saldarla', async () => {
+    await credit(true);
+    const before = await withTenant(a.tenantId, (tx) => tx.stockBalance.aggregate({ where: { tenantId: a.tenantId, variantId: v }, _sum: { quantity: true } }));
+    const sale = creditSale(10, 30);
+    const r = await must(await ctx(), reg.deviceKey, 'sale.create', sale);
+    expect(r.result).toMatchObject({ total: 100, creditBalance: 70 });
+    const after = await withTenant(a.tenantId, (tx) => tx.stockBalance.aggregate({ where: { tenantId: a.tenantId, variantId: v }, _sum: { quantity: true } }));
+    expect(Number(before._sum.quantity) - Number(after._sum.quantity)).toBe(10);
+    expect(await withTenant(a.tenantId, (tx) => tx.receivable.findFirst({ where: { saleId: sale.saleId } }))).toMatchObject({ status: 'OPEN' });
+
+    const pay = async (amount: number, method = 'CASH') => run(await ctx(), reg.deviceKey, 'credit.pay', { paymentId: randomUUID(), saleId: sale.saleId, method, amount, reference: '', cashSessionId: reg.cashSessionId });
+    const c = await ctx();
+    expect((await run(c, reg.deviceKey, 'credit.pay', { paymentId: randomUUID(), saleId: sale.saleId, method: 'CASH', amount: 100, cashSessionId: reg.cashSessionId })).status).toBe('REJECTED');
+    expect((await pay(20)).result).toMatchObject({ balance: 50, status: 'OPEN' });
+    const last = await pay(50, 'PLIN');
+    expect(last.result).toMatchObject({ balance: 0, status: 'PAID' });
+    expect((await pay(1)).status).toBe('REJECTED');
+    // El abono en efectivo entra a la caja.
+    const cash = await withTenant(a.tenantId, (tx) => tx.payment.aggregate({ where: { tenantId: a.tenantId, cashSessionId: reg.cashSessionId, collection: true, method: 'CASH' }, _sum: { amount: true } }));
+    expect(Number(cash._sum.amount)).toBe(20);
+  });
+
+  it('una operación de cobro repetida no duplica el abono (idempotencia)', async () => {
+    const sale = creditSale(5, 0);
+    await must(await ctx(), reg.deviceKey, 'sale.create', sale);
+    const body = { paymentId: randomUUID(), saleId: sale.saleId, method: 'YAPE', amount: 10, reference: 'x' };
+    const id = randomUUID();
+    const { processOperation } = await import('@/server/domain/sync');
+    const op = { id, type: 'credit.pay' as const, clientTime: new Date().toISOString(), payload: body };
+    await processOperation(await ctx(), reg.deviceKey, op);
+    expect((await processOperation(await ctx(), reg.deviceKey, op)).duplicate).toBe(true);
+    expect(Number((await withTenant(a.tenantId, (tx) => tx.receivable.findFirstOrThrow({ where: { saleId: sale.saleId } }))).balance)).toBe(40);
+  });
+
+  it('reglas de la venta al crédito: cliente obligatorio, pago que no cubra el total, y permiso', async () => {
+    const noCustomer = await run(await ctx(), reg.deviceKey, 'sale.create', creditSale(1, 0, { customer: null }));
+    expect(noCustomer.error).toMatch(/cliente/i);
+    const full = await run(await ctx(), reg.deviceKey, 'sale.create', creditSale(1, 10));
+    expect(full.error).toMatch(/contado/i);
+    const restocker = (await makeUser(a.admin, 'RESTOCKER', [a.main])).ctx!;
+    expect((await run(restocker, reg.deviceKey, 'credit.pay', { paymentId: randomUUID(), saleId: randomUUID(), method: 'YAPE', amount: 1 })).status).not.toBe('APPLIED');
+    const seller = (await makeUser(a.admin, 'SELLER', [a.main])).ctx!;
+    await expect(run(seller, reg.deviceKey, 'sale.create', creditSale(1, 0))).resolves.toMatchObject({ status: 'REJECTED' });
+  });
+
+  it('contado sigue exigiendo que los pagos cubran el total', async () => {
+    const r = await run(await ctx(), reg.deviceKey, 'sale.create', { ...reg.sale(v, 2, 10), payments: [{ method: 'CASH', amount: 5, reference: '' }] });
+    expect(r.status).toBe('REJECTED');
+  });
+
+  it('anular una venta al crédito cierra su cuenta; devolver con saldo abierto se bloquea', async () => {
+    const open = creditSale(2, 0);
+    await must(await ctx(), reg.deviceKey, 'sale.create', open);
+    const item = await withTenant(a.tenantId, (tx) => tx.saleItem.findFirstOrThrow({ where: { saleId: open.saleId } }));
+    const ret = await run(await ctx(), reg.deviceKey, 'sale.return', { returnId: randomUUID(), saleId: open.saleId, reason: 'Prueba', refundMethod: 'CASH', cashSessionId: reg.cashSessionId, items: [{ saleItemId: item.id, quantity: 1 }] });
+    expect(ret.status).toBe('REJECTED');
+    expect(ret.error).toMatch(/saldo por cobrar/);
+    await must(await ctx(), reg.deviceKey, 'sale.void', { saleId: open.saleId, reason: 'Error de cliente', cashSessionId: reg.cashSessionId });
+    expect(await withTenant(a.tenantId, (tx) => tx.receivable.findFirstOrThrow({ where: { saleId: open.saleId } }))).toMatchObject({ status: 'VOIDED' });
+  });
+
+  it('las cuentas por cobrar no cruzan entre negocios y llegan al dispositivo solo con el módulo', async () => {
+    const snap = await buildSnapshot(await ctx(), a.main, randomUUID());
+    expect(snap.receivables!.length).toBeGreaterThan(0);
+    const other = await makeBusiness();
+    await updateFeatures(other.root, other.tenantId, { ...parseFeatures({}), modules: { ...parseFeatures({}).modules, credit: true } });
+    const otherSnap = await buildSnapshot((await authenticate(other.adminAuth.token)).ctx!, other.main, randomUUID());
+    expect(otherSnap.receivables).toEqual([]);
+    expect(await withTenant(other.tenantId, (tx) => tx.receivable.count())).toBe(0);
+    await credit(false);
+    expect((await buildSnapshot(await ctx(), a.main, randomUUID())).receivables).toBeUndefined();
+  });
+});
+
+describe('módulos Finanzas / ERP e Importaciones / Aduanas', () => {
+  let a: Business;
+  const set = (over: Partial<Record<ModuleKey, boolean>>) => updateFeatures(a.root, a.tenantId, { ...parseFeatures({}), modules: { ...parseFeatures({}).modules, ...over } });
+  const call = async (path: string, token: string) => {
+    const res = await dispatch(routes, new NextRequest(`http://localhost/api/${path}`, { headers: { cookie: `sid=${token}` } }), path.split('/'));
+    return { status: res.status, code: res.status >= 400 ? ((await res.json()) as { code: string }).code : '' };
+  };
+  beforeAll(async () => { a = await makeBusiness(); });
+
+  it('nacen apagados y están declarados con su etiqueta', () => {
+    for (const k of ['finance', 'imports', 'credit', 'wholesale'] as const) { expect(MODULE_DEFS[k].on, k).toBe(false); expect(parseFeatures({}).modules[k]).toBe(false); }
+  });
+
+  it('apagados: 403 FEATURE_DISABLED en el servidor y páginas ocultas', async () => {
+    expect(await call('finance/summary', a.adminAuth.token)).toEqual({ status: 403, code: 'FEATURE_DISABLED' });
+    expect(await call('imports/status', a.adminAuth.token)).toEqual({ status: 403, code: 'FEATURE_DISABLED' });
+    const f = (await authenticate(a.adminAuth.token)).ctx!.features;
+    expect(pageEnabled('/app/finanzas', f)).toBe(false);
+    expect(pageEnabled('/app/importaciones', f)).toBe(false);
+    expect(pageEnabled('/app/creditos', f)).toBe(false);
+  });
+
+  it('solo el SuperAdmin los habilita, y el permiso de rol sigue aplicando', async () => {
+    await set({ finance: true, imports: true });
+    expect((await call('finance/summary', a.adminAuth.token)).status).toBe(200);
+    expect((await call('imports/status', a.adminAuth.token)).status).toBe(200);
+    const supervisor = await makeUser(a.admin, 'SUPERVISOR', [a.main]);
+    expect((await call('finance/summary', supervisor.token)).status).toBe(403);
+    expect((await authenticate(a.adminAuth.token)).ctx!.features.modules.finance).toBe(true);
+    const f = (await authenticate(a.adminAuth.token)).ctx!.features;
+    expect(pageEnabled('/app/finanzas', f)).toBe(true);
+  });
+
+  it('Finanzas resume deuda por cobrar, antigüedad y cobranza', async () => {
+    await set({ finance: true, credit: true, imports: true });
+    const v = await makeProduct(a, { price: 10, stock: 100 });
+    const reg = await makeRegister(a.admin, a.main);
+    const ctx = (await authenticate(a.adminAuth.token)).ctx!;
+    const sale = { ...reg.sale(v, 10, 10), payments: [], customer: { id: randomUUID(), name: 'Cliente A', docNumber: '' }, credit: { dueDate: todayISO() } };
+    await must(ctx, reg.deviceKey, 'sale.create', sale);
+    await must(ctx, reg.deviceKey, 'credit.pay', { paymentId: randomUUID(), saleId: sale.saleId, method: 'CASH', amount: 40, cashSessionId: reg.cashSessionId });
+    const { financeSummary } = await import('@/server/domain/credit');
+    const s = await financeSummary(ctx);
+    expect(s).toMatchObject({ totalReceivable: 60, openCount: 1, collectedLast30Days: 40 });
+    expect(s.aging.current).toBe(60);
+    expect(s.topDebtors[0]).toMatchObject({ name: 'Cliente A', balance: 60 });
+  });
+});

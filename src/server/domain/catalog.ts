@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { attributeDefSchema, validateAttributes, type AttributeDef } from '@/shared/attributes';
 import { internalBarcode, internalSku } from '@/shared/codes';
 import { audit } from '../audit';
-import { need, needBranch, type Ctx } from '../context';
+import { need, needBranch, needModule, type Ctx } from '../context';
 import { lock, withTenant, type Tx } from '../db';
 import { AppError, conflict, notFound } from '../errors';
 import { addMovements } from './stock';
@@ -44,6 +44,9 @@ export const variantInput = z.object({
   attributes: z.record(z.string(), z.union([z.string(), z.number()])).default({}),
   price: money,
   cost: money.optional(),
+  /** Precio por mayor/caja y cantidad mínima. Solo con el módulo `wholesale`. */
+  wholesalePrice: money.nullable().optional(),
+  wholesaleMinQty: z.number().positive().max(1_000_000).multipleOf(0.001).nullable().optional(),
   minStock: z.number().min(0).max(1_000_000).multipleOf(0.001).default(0),
   active: z.boolean().default(true),
   initialStock: z.number().min(0).max(1_000_000).multipleOf(0.001).optional(),
@@ -123,7 +126,17 @@ export async function saveProductTx(tx: Tx, ctx: Ctx, input: ProductInput) {
     if (clash) throw conflict(`El código ${clash.sku === sku ? sku : barcode} ya está en uso`);
     const priceChanged = current && Number(current.price) !== v.price;
     if (priceChanged) need(ctx, 'prices.manage');
-    const row = { sku, barcode, attributes: variantAttrs[i], price: v.price, minStock: v.minStock, active: v.active, ...(v.cost !== undefined ? { cost: v.cost } : {}) };
+    // El precio por mayor lo habilita el SuperAdmin (módulo) y lo fija quien puede cambiar precios.
+    const wholesale = v.wholesalePrice ? { wholesalePrice: v.wholesalePrice, wholesaleMinQty: v.wholesaleMinQty ?? 1 } : { wholesalePrice: null, wholesaleMinQty: null };
+    // `undefined` = no se toca (p. ej. módulo apagado); `null` o 0 = quitar el precio por mayor.
+    const touched = v.wholesalePrice !== undefined;
+    const wholesaleChanged = touched && (Number(current?.wholesalePrice ?? 0) !== Number(wholesale.wholesalePrice ?? 0) || Number(current?.wholesaleMinQty ?? 0) !== Number(wholesale.wholesaleMinQty ?? 0));
+    if (wholesaleChanged) {
+      needModule(ctx, 'wholesale');
+      need(ctx, 'prices.manage');
+      if (wholesale.wholesalePrice !== null && wholesale.wholesalePrice > v.price) throw new AppError('El precio por mayor no puede superar el precio unitario');
+    }
+    const row = { sku, barcode, attributes: variantAttrs[i], price: v.price, ...(wholesaleChanged ? wholesale : {}), minStock: v.minStock, active: v.active, ...(v.cost !== undefined ? { cost: v.cost } : {}) };
     const saved = current
       ? await tx.variant.update({ where: { id: current.id }, data: row })
       : await tx.variant.create({ data: { ...row, tenantId: ctx.tenantId, productId: product.id } });

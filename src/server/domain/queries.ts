@@ -27,6 +27,7 @@ export async function buildSnapshot(ctx: Ctx, branchId: string, deviceKey: strin
   need(ctx, 'catalog.view');
   needBranch(ctx, branchId);
   const seeCost = ctx.permissions.has('cost.view');
+  const wholesale = ctx.features.modules.wholesale;
   return withTenant(ctx.tenantId, async (tx) => {
     const tenantId = ctx.tenantId;
     const settings = await readSettings(tx, ctx);
@@ -47,6 +48,9 @@ export async function buildSnapshot(ctx: Ctx, branchId: string, deviceKey: strin
       : [];
     const adjustments = await tx.adjustment.findMany({ where: { tenantId, branchId: { in: ctx.branchIds } }, orderBy: { requestedAt: 'desc' }, take: 100 });
     const names = await userNames(tx, ctx);
+    const receivables = ctx.features.modules.credit && (ctx.permissions.has('credit.collect') || ctx.permissions.has('credit.sell'))
+      ? await openReceivables(tx, ctx, ctx.branchIds)
+      : undefined;
     const openNotices = ctx.permissions.has('notices.review')
       ? await tx.supervisorNotice.count({ where: { tenantId, resolvedAt: null, OR: [{ branchId: null }, { branchId: { in: ctx.branchIds } }] } })
       : 0;
@@ -55,9 +59,10 @@ export async function buildSnapshot(ctx: Ctx, branchId: string, deviceKey: strin
       branches: branches.map((b) => ({ id: b.id, code: b.code, name: b.name, address: b.address, active: b.active })),
       categories: categories.map((c) => ({ id: c.id, name: c.name, tracksExpiry: c.tracksExpiry, attributes: c.attributes as unknown as AttributeDef[] })),
       products: products.map((p) => ({ id: p.id, categoryId: p.categoryId, name: p.name, brand: p.brand, description: p.description, tracksExpiry: p.tracksExpiry, attributes: p.attributes as AttributeValues, active: p.active })),
-      variants: variants.map((v) => ({ id: v.id, productId: v.productId, sku: v.sku, barcode: v.barcode, attributes: v.attributes as AttributeValues, price: Number(v.price), cost: seeCost ? Number(v.cost) : null, minStock: Number(v.minStock), active: v.active })),
+      variants: variants.map((v) => ({ id: v.id, productId: v.productId, sku: v.sku, barcode: v.barcode, attributes: v.attributes as AttributeValues, price: Number(v.price), wholesalePrice: wholesale && v.wholesalePrice != null ? Number(v.wholesalePrice) : null, wholesaleMinQty: wholesale && v.wholesalePrice != null ? Number(v.wholesaleMinQty ?? 1) : null, cost: seeCost ? Number(v.cost) : null, minStock: Number(v.minStock), active: v.active })),
       lots: lots.map((l) => ({ id: l.id, variantId: l.variantId, code: l.code, expiresAt: day(l.expiresAt) })),
       balances: balances.map((b) => ({ branchId: b.branchId, variantId: b.variantId, lotId: b.lotKey || null, quantity: Number(b.quantity) })),
+      receivables,
       customers: customers.map((c) => ({ id: c.id, name: c.name, docNumber: c.docNumber, phone: c.phone, email: c.email })),
       cashSession: cash ? { id: cash.id, branchId: cash.branchId, deviceKey: cash.deviceKey, userId: cash.userId, openedAt: cash.openedAt.toISOString(), openingAmount: Number(cash.openingAmount) } : null,
       transfers: transfers.map((t) => ({
@@ -207,5 +212,21 @@ export async function resolveNotice(ctx: Ctx, id: string) {
     });
     if (!r.count) throw notFound('Aviso');
     return { ok: true };
+  });
+}
+
+/** Cuentas por cobrar abiertas con el cliente y el comprobante de origen. */
+export async function openReceivables(tx: Tx, ctx: Ctx, branchIds: string[]): Promise<NonNullable<Snapshot['receivables']>> {
+  const rows = await tx.receivable.findMany({
+    where: { tenantId: ctx.tenantId, status: 'OPEN', branchId: { in: branchIds } }, orderBy: [{ dueDate: 'asc' }, { createdAt: 'asc' }], take: 1000,
+  });
+  const sales = await tx.sale.findMany({ where: { tenantId: ctx.tenantId, id: { in: rows.map((r) => r.saleId) } }, select: { id: true, series: true, number: true } });
+  const customers = await tx.customer.findMany({ where: { tenantId: ctx.tenantId, id: { in: rows.map((r) => r.customerId) } }, select: { id: true, name: true } });
+  return rows.map((r) => {
+    const sale = sales.find((x) => x.id === r.saleId);
+    return {
+      id: r.id, saleId: r.saleId, receipt: sale ? `${sale.series}-${String(sale.number).padStart(6, '0')}` : '', customerId: r.customerId,
+      customerName: customers.find((c) => c.id === r.customerId)?.name ?? '', branchId: r.branchId, total: Number(r.total), balance: Number(r.balance), dueDate: day(r.dueDate),
+    };
   });
 }

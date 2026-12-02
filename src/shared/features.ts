@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { MODULE_DEFS } from './modules';
+import { MODULE_DEFS, MODULE_KEYS, type ModuleKey } from './modules';
 
 /** Todo se habilita por cuenta desde el SuperAdmin. No existen planes. */
 export const featuresSchema = z.object({
@@ -11,11 +11,7 @@ export const featuresSchema = z.object({
   aiLimitValue: z.number().min(0).max(1_000_000_000).default(1),
   sunat: z.boolean().default(false),
   /** Módulos que solo habilita el SuperAdmin; los existentes nacen activos y los nuevos, apagados (ver modules.ts). */
-  modules: z.object({
-    pos: z.boolean().default(MODULE_DEFS.pos.on), cash: z.boolean().default(MODULE_DEFS.cash.on), stockIn: z.boolean().default(MODULE_DEFS.stockIn.on),
-    adjustments: z.boolean().default(MODULE_DEFS.adjustments.on), kardex: z.boolean().default(MODULE_DEFS.kardex.on), reports: z.boolean().default(MODULE_DEFS.reports.on),
-    bulkImport: z.boolean().default(MODULE_DEFS.bulkImport.on), dashboard: z.boolean().default(MODULE_DEFS.dashboard.on), purchaseScan: z.boolean().default(MODULE_DEFS.purchaseScan.on),
-  }).prefault({}),
+  modules: z.object(Object.fromEntries(MODULE_KEYS.map((k) => [k, z.boolean().default(MODULE_DEFS[k].on)])) as Record<ModuleKey, z.ZodDefault<z.ZodBoolean>>).prefault({}),
   maxBranches: z.number().int().min(1).max(500).default(5),
   maxUsers: z.number().int().min(1).max(5000).default(20),
 });

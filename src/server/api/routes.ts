@@ -14,6 +14,7 @@ import { importProducts, importTemplate } from '../domain/import';
 import { checkPurchase, purchaseFile } from '../domain/purchases';
 import * as q from '../domain/queries';
 import { processOperation, registerDevice, type OpResult } from '../domain/sync';
+import { financeSummary, importsStatus } from '../domain/credit';
 import { dashboard } from '../reports/dashboard';
 import { toPdf, toXlsx } from '../reports/export';
 import { buildReport } from '../reports/reports';
@@ -112,6 +113,8 @@ export const routes: Route[] = [
   { method: 'GET', path: 'vouchers/:code', module: 'pos', handler: async ({ ctx, params }) => q.findVoucher(ctx, params.code) },
   { method: 'GET', path: 'cash', module: 'cash', handler: async ({ ctx, query }) => q.cashSessions(ctx, range.parse(query)) },
   { method: 'POST', path: 'cash/:id/review', module: 'cash', handler: async ({ ctx, params }) => q.reviewCash(ctx, params.id) },
+  { method: 'GET', path: 'finance/summary', module: 'finance', handler: async ({ ctx, query }) => financeSummary(ctx, z.object({ branchId: z.string().optional() }).parse(query).branchId) },
+  { method: 'GET', path: 'imports/status', module: 'imports', handler: async ({ ctx }) => importsStatus(ctx) },
   { method: 'GET', path: 'notices', handler: async ({ ctx }) => q.listNotices(ctx) },
   { method: 'POST', path: 'notices/:id/resolve', handler: async ({ ctx, params }) => q.resolveNotice(ctx, params.id) },
 

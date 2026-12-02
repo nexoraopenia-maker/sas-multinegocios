@@ -33,3 +33,18 @@ export function addDays(isoDate: string, days: number): string {
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
 }
+
+/** Lote con existencias que vence primero en una sucursal (null si no hay lotes con fecha). */
+export function nextExpiry(
+  lots: { id: string; variantId: string; expiresAt: string | null }[],
+  balances: { branchId: string; variantId: string; lotId: string | null; quantity: number }[],
+  branchId: string, variantId: string, today = todayISO(),
+): { expiresAt: string; days: number } | null {
+  const dates = balances
+    .filter((b) => b.branchId === branchId && b.variantId === variantId && b.lotId && b.quantity > 0)
+    .map((b) => lots.find((l) => l.id === b.lotId)?.expiresAt)
+    .filter((d): d is string => !!d)
+    .sort();
+  if (!dates.length) return null;
+  return { expiresAt: dates[0], days: Math.round((Date.parse(dates[0]) - Date.parse(today)) / 86400_000) };
+}

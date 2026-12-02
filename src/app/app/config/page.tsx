@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { api } from '@/client/api';
 import { useStore } from '@/client/store';
 import { Field, Modal, Notice, Page, useAction, useLoad } from '@/client/ui/kit';
-import { GRANTABLE, ROLE_LABELS, type BusinessRole, type Permission } from '@/shared/permissions';
+import { BUSINESS_ROLES, GRANTABLE, ROLE_LABELS, type BusinessRole, type Permission } from '@/shared/permissions';
 import type { FiscalStatus } from '@/shared/fiscal';
 import type { SettingsDto } from '@/shared/snapshot';
 
@@ -127,10 +127,10 @@ function Users() {
           }); }}>
             <Field label="Nombre"><input required value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></Field>
             <Field label="Correo"><input type="email" required value={edit.email} onChange={(e) => setEdit({ ...edit, email: e.target.value })} /></Field>
-            <Field label="Rol"><select value={edit.role} onChange={(e) => setEdit({ ...edit, role: e.target.value as BusinessRole })}>{(['ADMIN', 'SUPERVISOR', 'SELLER'] as const).map((r) => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}</select></Field>
+            <Field label="Rol"><select value={edit.role} onChange={(e) => setEdit({ ...edit, role: e.target.value as BusinessRole })}>{BUSINESS_ROLES.map((r) => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}</select></Field>
             <Field label={edit.id ? 'Restablecer contraseña (opcional)' : 'Contraseña temporal'} hint="Mínimo 10 caracteres con letras y números. Se pedirá cambiarla."><input type="text" autoComplete="off" required={!edit.id} value={edit.password} onChange={(e) => setEdit({ ...edit, password: e.target.value })} /></Field>
             {edit.role !== 'ADMIN' && <fieldset><legend>Sucursales</legend>{view!.branches.map((b) => <label key={b.id} className="check"><input type="checkbox" checked={edit.branchIds.includes(b.id)} onChange={() => setEdit({ ...edit, branchIds: flip(edit.branchIds, b.id) })} /> {b.name}</label>)}</fieldset>}
-            {edit.role === 'SELLER' && <fieldset><legend>Permisos adicionales</legend>{GRANTABLE.map((p) => <label key={p} className="check"><input type="checkbox" checked={edit.extraPermissions.includes(p)} onChange={() => setEdit({ ...edit, extraPermissions: flip(edit.extraPermissions, p) })} /> {GRANT_LABELS[p]}</label>)}</fieldset>}
+            {(edit.role === 'SELLER' || edit.role === 'CASHIER') && <fieldset><legend>Permisos adicionales</legend>{GRANTABLE.map((p) => <label key={p} className="check"><input type="checkbox" checked={edit.extraPermissions.includes(p)} onChange={() => setEdit({ ...edit, extraPermissions: flip(edit.extraPermissions, p) })} /> {GRANT_LABELS[p]}</label>)}</fieldset>}
             <label className="check"><input type="checkbox" checked={edit.active} onChange={(e) => setEdit({ ...edit, active: e.target.checked })} /> Activo</label>
             <Notice message={message} />
             <button className="btn primary" disabled={busy}>Guardar</button>

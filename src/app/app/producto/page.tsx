@@ -8,8 +8,8 @@ import type { AttributeDef } from '@/shared/attributes';
 import type { Snapshot } from '@/shared/snapshot';
 
 type Values = Record<string, string>;
-interface VariantForm { id?: string; sku: string; barcode: string; attributes: Values; price: string; cost: string; minStock: string; active: boolean; initialStock: string; expiresAt: string; lotCode: string }
-const empty = (): VariantForm => ({ sku: '', barcode: '', attributes: {}, price: '', cost: '', minStock: '0', active: true, initialStock: '', expiresAt: '', lotCode: '' });
+interface VariantForm { id?: string; sku: string; barcode: string; attributes: Values; price: string; wholesalePrice: string; wholesaleMinQty: string; cost: string; minStock: string; active: boolean; initialStock: string; expiresAt: string; lotCode: string }
+const empty = (): VariantForm => ({ sku: '', barcode: '', attributes: {}, price: '', wholesalePrice: '', wholesaleMinQty: '', cost: '', minStock: '0', active: true, initialStock: '', expiresAt: '', lotCode: '' });
 const n = (v: string) => Number(v.replace(',', '.'));
 const text = (a: Record<string, string | number>) => Object.fromEntries(Object.entries(a).map(([k, v]) => [k, String(v)]));
 
@@ -32,14 +32,14 @@ function AttributeInput({ def, value, onChange }: { def: AttributeDef; value: st
 }
 
 function ProductForm({ id, view }: { id: string | null; view: Snapshot }) {
-  const { branchId, can, online, sync } = useStore();
+  const { branchId, can, online, sync, user } = useStore();
   const existing = view.products.find((p) => p.id === id);
   const [form, setForm] = useState(() => ({
     categoryId: existing?.categoryId ?? view.categories[0]?.id ?? '', name: existing?.name ?? '', brand: existing?.brand ?? '', description: existing?.description ?? '',
     tracksExpiry: existing?.tracksExpiry ?? view.categories[0]?.tracksExpiry ?? false, active: existing?.active ?? true, attributes: text(existing?.attributes ?? {}),
   }));
   const [variants, setVariants] = useState<VariantForm[]>(() => existing
-    ? view.variants.filter((v) => v.productId === id).map((v) => ({ ...empty(), id: v.id, sku: v.sku, barcode: v.barcode, attributes: text(v.attributes), price: String(v.price), cost: v.cost === null ? '' : String(v.cost), minStock: String(v.minStock), active: v.active }))
+    ? view.variants.filter((v) => v.productId === id).map((v) => ({ ...empty(), id: v.id, sku: v.sku, barcode: v.barcode, attributes: text(v.attributes), price: String(v.price), wholesalePrice: v.wholesalePrice == null ? '' : String(v.wholesalePrice), wholesaleMinQty: v.wholesaleMinQty == null ? '' : String(v.wholesaleMinQty), cost: v.cost === null ? '' : String(v.cost), minStock: String(v.minStock), active: v.active }))
     : [empty()]);
   const { busy, message, run } = useAction();
   const category = view.categories.find((c) => c.id === form.categoryId);
@@ -54,6 +54,8 @@ function ProductForm({ id, view }: { id: string | null; view: Snapshot }) {
       variants: variants.map((v) => ({
         id: v.id, sku: v.sku, barcode: v.barcode, attributes: pick(v.attributes, variantDefs), price: n(v.price),
         cost: v.cost === '' ? undefined : n(v.cost), minStock: n(v.minStock || '0'), active: v.active,
+        // Solo con el módulo de precio por mayor; si está apagado no se envía nada.
+        ...(user.features.modules.wholesale && can('prices.manage') ? { wholesalePrice: v.wholesalePrice === '' ? null : n(v.wholesalePrice), wholesaleMinQty: v.wholesalePrice === '' ? null : n(v.wholesaleMinQty || '1') } : {}),
         ...(!v.id && n(v.initialStock) > 0 ? { initialStock: n(v.initialStock), expiresAt: v.expiresAt || undefined, lotCode: v.lotCode || undefined } : {}),
       })),
     } });
@@ -81,6 +83,10 @@ function ProductForm({ id, view }: { id: string | null; view: Snapshot }) {
             <div className="grid3">
               {variantDefs.map((d) => <AttributeInput key={d.key} def={d} value={v.attributes[d.key] ?? ''} onChange={(x) => patch(i, { attributes: { ...v.attributes, [d.key]: x } })} />)}
               <Field label="Precio de venta *"><input required inputMode="decimal" readOnly={!!v.id && !can('prices.manage')} value={v.price} onChange={(e) => patch(i, { price: e.target.value })} /></Field>
+              {user.features.modules.wholesale && <>
+                <Field label="Precio por mayor / caja" hint="Opcional, por unidad"><input inputMode="decimal" readOnly={!can('prices.manage')} value={v.wholesalePrice} onChange={(e) => patch(i, { wholesalePrice: e.target.value })} /></Field>
+                <Field label="Cantidad mínima por mayor" hint="Ej. 12 = caja"><input inputMode="decimal" readOnly={!can('prices.manage')} value={v.wholesaleMinQty} placeholder="1" onChange={(e) => patch(i, { wholesaleMinQty: e.target.value })} /></Field>
+              </>}
               <Field label="Costo"><input inputMode="decimal" value={v.cost} onChange={(e) => patch(i, { cost: e.target.value })} /></Field>
               <Field label="Stock mínimo"><input inputMode="decimal" value={v.minStock} onChange={(e) => patch(i, { minStock: e.target.value })} /></Field>
               <Field label="SKU" hint="Vacío: se genera"><input value={v.sku} onChange={(e) => patch(i, { sku: e.target.value })} /></Field>

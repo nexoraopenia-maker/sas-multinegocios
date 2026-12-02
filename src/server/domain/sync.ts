@@ -6,6 +6,7 @@ import type { ModuleKey } from '@/shared/modules';
 import { need, needBranch, needModule, type Ctx } from '../context';
 import { lock, withTenant } from '../db';
 import { AppError, isUniqueViolation } from '../errors';
+import { payCredit } from './credit';
 import { cashMovement, closeCash, openCash } from './cash';
 import { requestAdjustment, reviewAdjustment, stockIn } from './inventory-ops';
 import { createSale, returnSale, voidSale } from './sales';
@@ -15,6 +16,7 @@ import type { Handler } from './types';
 
 const registry: { [T in OperationType]: { permission: Permission; module?: ModuleKey; run: Handler<T> } } = {
   'sale.create': { permission: 'pos.sell', module: 'pos', run: createSale },
+  'credit.pay': { permission: 'credit.collect', module: 'credit', run: payCredit },
   'sale.void': { permission: 'sale.void', module: 'pos', run: voidSale },
   'sale.return': { permission: 'sale.return', module: 'pos', run: returnSale },
   'stock.in': { permission: 'stock.in', module: 'stockIn', run: stockIn },

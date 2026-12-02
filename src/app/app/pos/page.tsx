@@ -8,9 +8,10 @@ import { Receipt, type ReceiptData } from '@/client/ui/Receipt';
 import { FISCAL_DOCS, fiscalStatus, NO_FISCAL, type FiscalDoc } from '@/shared/fiscal';
 import { money, round2, saleTotals } from '@/shared/money';
 import { PAYMENT_LABELS, type PaymentMethodT } from '@/shared/operations';
-import { allocateFefo } from '@/shared/stock';
+import { missingForWholesale, priceFor, wholesaleApplies, type PriceTier } from '@/shared/pricing';
+import { addDays, allocateFefo, todayISO } from '@/shared/stock';
 
-interface Line { variantId: string; quantity: string; price: string; discount: string; lotId: string }
+interface Line { variantId: string; quantity: string; price: string; discount: string; lotId: string; /** El precio lo fijó una persona con permiso; no se recalcula por mayor/menor. */ manual?: boolean }
 interface Pay { method: PaymentMethodT; amount: string; reference: string }
 const n = (v: string) => Number(v.replace(',', '.')) || 0;
 
@@ -23,6 +24,10 @@ export default function Pos() {
   // Boleta y factura electrónicas dependen de la función (SuperAdmin) y de un certificado digital vigente.
   const [fiscalDoc, setFiscalDoc] = useState<FiscalDoc | ''>('');
   const fiscal = fiscalStatus({ ...(s.fiscal ?? NO_FISCAL), enabled: user.features.sunat });
+  const m = user.features.modules;
+  const [tier, setTier] = useState<PriceTier>('RETAIL');
+  const [onCredit, setOnCredit] = useState(false);
+  const [dueDate, setDueDate] = useState('');
   const [cart, setCart] = useState<Line[]>([]);
   const [paying, setPaying] = useState(false);
   const [payments, setPayments] = useState<Pay[]>([]);
@@ -30,11 +35,18 @@ export default function Pos() {
   const [receipt, setReceipt] = useState<ReceiptData | null>(null);
   const { busy, message, setMessage, run } = useAction();
 
-  const totals = saleTotals(cart.map((l) => ({ quantity: n(l.quantity), unitPrice: n(l.price), discount: n(l.discount) })));
+  /** Precio vigente de la línea: menor o por mayor según el modo y la cantidad (salvo precio fijado a mano). */
+  const unit = (l: Line) => {
+    const v = byId.get(l.variantId)?.variant;
+    if (l.manual || !v || !m.wholesale) return n(l.price);
+    return priceFor(v, n(l.quantity), tier);
+  };
+  const totals = saleTotals(cart.map((l) => ({ quantity: n(l.quantity), unitPrice: unit(l), discount: n(l.discount) })));
   const paid = round2(payments.reduce((sum, p) => sum + n(p.amount), 0));
   const cashPaid = round2(payments.filter((p) => p.method === 'CASH').reduce((sum, p) => sum + n(p.amount), 0));
-  const change = round2(Math.max(0, paid - totals.total));
-  const missing = round2(totals.total - paid);
+  const change = onCredit ? 0 : round2(Math.max(0, paid - totals.total));
+  const missing = onCredit ? round2(Math.max(0, paid - totals.total)) : round2(totals.total - paid);
+  const creditBalance = onCredit ? round2(Math.max(0, totals.total - paid)) : 0;
 
   const add = (item: Item) => {
     setMessage(null);
@@ -43,6 +55,11 @@ export default function Pos() {
       if (i >= 0) return old.map((l, j) => (j === i ? { ...l, quantity: String(n(l.quantity) + 1) } : l));
       return [...old, { variantId: item.variant.id, quantity: '1', price: item.variant.price.toFixed(2), discount: '', lotId: '' }];
     });
+  };
+  const addBox = (i: number) => {
+    const v = byId.get(cart[i].variantId)?.variant;
+    const box = v?.wholesaleMinQty ?? 1;
+    setCart((old) => old.map((l, j) => (j === i ? { ...l, quantity: String(n(l.quantity) + box) } : l)));
   };
   const edit = (i: number, patch: Partial<Line>) => setCart((old) => old.map((l, j) => (j === i ? { ...l, ...patch } : l)));
 
@@ -54,17 +71,23 @@ export default function Pos() {
   const checkout = () => {
     if (cart.some((l) => n(l.quantity) <= 0)) return setMessage({ kind: 'error', text: 'Revisa las cantidades.' });
     const maxPct = s.settings.maxSellerDiscountPct;
-    if (!can('pos.discount') && cart.some((l) => n(l.discount) > round2((n(l.quantity) * n(l.price) * maxPct) / 100) + 0.01)) {
+    if (!can('pos.discount') && cart.some((l) => n(l.discount) > round2((n(l.quantity) * unit(l) * maxPct) / 100) + 0.01)) {
       return setMessage({ kind: 'error', text: `Tu descuento máximo es ${maxPct}% por producto.` });
     }
-    if (cart.some((l) => n(l.discount) > round2(n(l.quantity) * n(l.price)))) return setMessage({ kind: 'error', text: 'Un descuento supera el importe.' });
+    if (cart.some((l) => n(l.discount) > round2(n(l.quantity) * unit(l)))) return setMessage({ kind: 'error', text: 'Un descuento supera el importe.' });
     setPayments([{ method: 'CASH', amount: totals.total.toFixed(2), reference: '' }]);
     setPaying(true);
   };
 
   const confirmSale = () => run(async () => {
     if (cashRequired && !s.cashSession) throw new Error('Abre la caja antes de vender.');
-    if (missing > 0) throw new Error(`Falta cobrar ${money(missing)}.`);
+    const picked = s.customers.find((c) => c.id === customer.id);
+    if (onCredit) {
+      if (!picked && !customer.name.trim()) throw new Error('La venta al crédito requiere un cliente: ábrelo en «Cliente».');
+      if (creditBalance < 0.01) throw new Error('El pago cubre el total: cambia a contado.');
+      if (payments.some((x) => x.method === 'VOUCHER')) throw new Error('No se combina un vale con una venta al crédito.');
+    }
+    if (missing > 0) throw new Error(onCredit ? 'La entrega a cuenta supera el total.' : `Falta cobrar ${money(missing)}.`);
     const buyer = (s.customers.find((c) => c.id === customer.id)?.docNumber ?? customer.docNumber).trim();
     if (fiscalDoc && !fiscal.ready) throw new Error(`${fiscal.message} Elige comprobante interno.`);
     if (fiscalDoc === 'FACTURA' && !/^\d{11}$/.test(buyer)) throw new Error('La factura requiere el RUC del cliente (11 dígitos): ábrelo en «Cliente».');
@@ -83,13 +106,14 @@ export default function Pos() {
     }).filter((p) => p.amount > 0);
 
     const number = await nextNumber();
-    const items = cart.map((l) => ({ variantId: l.variantId, quantity: n(l.quantity), unitPrice: round2(n(l.price)), discount: round2(n(l.discount)), lotId: l.lotId || null }));
+    const items = cart.map((l) => ({ variantId: l.variantId, quantity: n(l.quantity), unitPrice: round2(unit(l)), discount: round2(n(l.discount)), lotId: l.lotId || null }));
     const chosen = s.customers.find((c) => c.id === customer.id);
     const isNew = !chosen && customer.name.trim();
     const newCustomer = isNew ? { ...customer, id: crypto.randomUUID(), name: customer.name.trim() } : null;
     const outcome = await submit('sale.create', {
       saleId: crypto.randomUUID(), branchId, series: device!.series, number, cashSessionId: s.cashSession?.id ?? null,
       customer: newCustomer, customerId: chosen?.id ?? null, items, payments: applied, fiscalDoc: fiscalDoc || null,
+      credit: onCredit ? { dueDate: dueDate || null } : null,
     });
     const result = outcome.result as { fiscal?: string; fiscalReason?: string } | undefined;
     const fiscalNote = !fiscalDoc ? undefined
@@ -100,8 +124,9 @@ export default function Pos() {
       series: device!.series, number, occurredAt: new Date().toISOString(), user: user.name, branch: s.branches.find((b) => b.id === branchId)?.name ?? '',
       customer: chosen ?? newCustomer, subtotal: totals.subtotal, discount: totals.discount, total: totals.total, payments: applied, change,
       items: items.map((i, k) => ({ ...i, description: byId.get(i.variantId)!.label, total: totals.lines[k] })), pending: outcome.state === 'queued', fiscalNote,
+      credit: onCredit ? { balance: creditBalance, dueDate: dueDate || null } : undefined,
     });
-    setCart([]); setPaying(false); setFiscalDoc(''); setCustomer({ id: '', name: '', docNumber: '', phone: '', email: '' });
+    setCart([]); setPaying(false); setFiscalDoc(''); setOnCredit(false); setDueDate(''); setCustomer({ id: '', name: '', docNumber: '', phone: '', email: '' });
   });
 
   if (!device) return <Page title="Vender"><p className="msg info">Conéctate una vez para asignar a este dispositivo su serie de comprobantes.</p></Page>;
@@ -116,6 +141,12 @@ export default function Pos() {
       )}
       <div className="pos">
         <section className="stack">
+          {m.wholesale && (
+            <div className="tabs" role="group" aria-label="Tipo de venta">
+              <button type="button" className="btn" aria-pressed={tier === 'RETAIL'} onClick={() => setTier('RETAIL')}>Menor</button>
+              <button type="button" className="btn" aria-pressed={tier === 'WHOLESALE'} onClick={() => setTier('WHOLESALE')}>Mayor / caja</button>
+            </div>
+          )}
           <ProductPicker onPick={add} autoFocus />
           {!cart.length && <p className="empty">Escanea o busca un producto para empezar.</p>}
           <ul className="cart">
@@ -136,10 +167,16 @@ export default function Pos() {
                         <button type="button" className="btn" aria-label="Más" onClick={() => edit(i, { quantity: String(n(l.quantity) + 1) })}>+</button>
                       </span>
                     </Field>
-                    <Field label="Precio"><input inputMode="decimal" value={l.price} readOnly={!can('prices.manage')} onChange={(e) => edit(i, { price: e.target.value })} /></Field>
+                    <Field label={m.wholesale && wholesaleApplies(item.variant, n(l.quantity)) && tier === 'WHOLESALE' && !l.manual ? 'Precio (mayor)' : 'Precio'}><input inputMode="decimal" value={l.manual ? l.price : unit(l).toFixed(2)} readOnly={!can('prices.manage')} onChange={(e) => edit(i, { price: e.target.value, manual: true })} /></Field>
                     <Field label="Descuento S/"><input inputMode="decimal" value={l.discount} placeholder="0.00" onChange={(e) => edit(i, { discount: e.target.value })} /></Field>
                     <Field label="Importe"><output>{money(totals.lines[i])}</output></Field>
                   </div>
+                  {m.wholesale && item.variant.wholesalePrice != null && (
+                    <div className="row">
+                      <button type="button" className="btn" onClick={() => addBox(i)}>+ Caja ({item.variant.wholesaleMinQty ?? 1})</button>
+                      {tier === 'WHOLESALE' && missingForWholesale(item.variant, n(l.quantity)) > 0 && <small className="warn-text">Faltan {missingForWholesale(item.variant, n(l.quantity))} para el precio por mayor ({money(item.variant.wholesalePrice)})</small>}
+                    </div>
+                  )}
                   {lots.length > 0 && (
                     <Field label="Lote">
                       <select value={l.lotId} onChange={(e) => edit(i, { lotId: e.target.value })}>
@@ -174,6 +211,27 @@ export default function Pos() {
               </div>
             );
           })}
+          {m.credit && can('credit.sell') && (
+            <div className="stack">
+              <Field label="Condición de pago">
+                <select value={onCredit ? 'CREDIT' : 'CASH'} onChange={(e) => {
+                  const credit = e.target.value === 'CREDIT';
+                  setOnCredit(credit);
+                  setPayments(credit ? [{ method: 'CASH', amount: '0', reference: '' }] : [{ method: 'CASH', amount: totals.total.toFixed(2), reference: '' }]);
+                  setDueDate(credit ? addDays(todayISO(), 15) : '');
+                }}>
+                  <option value="CASH">Contado (efectivo, Yape, Plin…)</option>
+                  <option value="CREDIT">Crédito (cuenta por cobrar)</option>
+                </select>
+              </Field>
+              {onCredit && (
+                <>
+                  <Field label="Vence el"><input type="date" min={todayISO()} value={dueDate} onChange={(e) => setDueDate(e.target.value)} /></Field>
+                  <p className="msg info">Se cobra ahora solo lo que ingreses arriba como entrega a cuenta; el resto queda como deuda del cliente. El cliente es obligatorio.</p>
+                </>
+              )}
+            </div>
+          )}
           {user.features.sunat && (
             <div className="stack">
               <Field label="Comprobante">
@@ -187,9 +245,9 @@ export default function Pos() {
             </div>
           )}
           <button type="button" className="btn" onClick={() => setPayments([...payments, { method: 'YAPE', amount: Math.max(0, missing).toFixed(2), reference: '' }])}>+ Pago mixto</button>
-          <p className="big-text">{missing > 0 ? `Falta ${money(missing)}` : `Vuelto ${money(change)}`}</p>
-          <details>
-            <summary>Cliente (opcional)</summary>
+          <p className="big-text">{onCredit ? `Saldo a crédito ${money(creditBalance)}` : missing > 0 ? `Falta ${money(missing)}` : `Vuelto ${money(change)}`}</p>
+          <details open={onCredit || undefined}>
+            <summary>{onCredit ? 'Cliente (obligatorio)' : 'Cliente (opcional)'}</summary>
             <Field label="Cliente frecuente"><select value={customer.id} onChange={(e) => setCustomer({ ...customer, id: e.target.value })}><option value="">— Nuevo o sin cliente —</option>{s.customers.map((c) => <option key={c.id} value={c.id}>{c.name} {c.docNumber}</option>)}</select></Field>
             {!customer.id && (
               <div className="grid2">

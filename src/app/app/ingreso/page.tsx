@@ -89,6 +89,10 @@ export default function StockIn() {
                 <Field label="Vence *"><input type="date" value={l.expiresAt} onChange={(e) => patch(i, { expiresAt: e.target.value })} /></Field>
                 <Field label="Lote"><input value={l.lotCode} placeholder="Opcional" onChange={(e) => patch(i, { lotCode: e.target.value })} /></Field>
               </>}
+              {!item.product.tracksExpiry && <>
+                <Field label="Lote" hint="Opcional"><input value={l.lotCode} placeholder="Sin lote" onChange={(e) => patch(i, { lotCode: e.target.value })} /></Field>
+                <Field label="Vence" hint="Opcional"><input type="date" value={l.expiresAt} onChange={(e) => patch(i, { expiresAt: e.target.value })} /></Field>
+              </>}
             </div>
           </div>
         );

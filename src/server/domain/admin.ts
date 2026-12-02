@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { GRANTABLE } from '@/shared/permissions';
+import { BUSINESS_ROLES, GRANTABLE } from '@/shared/permissions';
 import { audit } from '../audit';
 import { need, needFeature, type Ctx } from '../context';
 import { lock, withTenant } from '../db';
@@ -75,7 +75,7 @@ export const userInput = z.object({
   id: z.string().optional(),
   name: z.string().trim().min(1).max(80),
   email: z.string().trim().toLowerCase().email().max(120),
-  role: z.enum(['ADMIN', 'SUPERVISOR', 'SELLER']),
+  role: z.enum(BUSINESS_ROLES),
   branchIds: z.array(z.string()).max(500),
   extraPermissions: z.array(z.enum(GRANTABLE as [string, ...string[]])).default([]),
   active: z.boolean().default(true),
@@ -114,7 +114,7 @@ export async function saveUser(ctx: Ctx, input: z.infer<typeof userInput>) {
     if (input.role !== 'ADMIN' && !input.branchIds.length) throw new AppError('Asigna al menos una sucursal');
     const data = {
       name: input.name, email: input.email, role: input.role, active: input.active,
-      extraPermissions: input.role === 'SELLER' ? input.extraPermissions : [],
+      extraPermissions: input.role === 'SELLER' || input.role === 'CASHIER' ? input.extraPermissions : [],
       ...(passwordHash ? { passwordHash, mustChangePassword: true } : {}),
     };
     let userId: string;

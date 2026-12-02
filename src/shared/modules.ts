@@ -12,6 +12,10 @@ export const MODULE_DEFS = {
   reports: { label: 'Reportes', hint: 'Reportes y exportación a Excel y PDF', on: true },
   bulkImport: { label: 'Carga masiva de productos', hint: 'Importación desde Excel o CSV', on: true },
   dashboard: { label: 'Panel de indicadores', hint: 'Ventas, margen, valorización, compras y movimientos en Inicio', on: false },
+  wholesale: { label: 'Precio por mayor / caja', hint: 'Segundo precio por producto y venta al por mayor en el punto de venta', on: false },
+  credit: { label: 'Ventas al crédito y cuentas por cobrar', hint: 'Venta con saldo pendiente por cliente, abonos y vencimientos', on: false },
+  finance: { label: 'Finanzas / ERP', hint: 'Resumen financiero: cuentas por cobrar, antigüedad de deuda y cobranza', on: false },
+  imports: { label: 'Importaciones / Aduanas', hint: 'Módulo de importaciones (en preparación): solo se habilita su acceso', on: false },
   purchaseScan: { label: 'Escaneo de comprobantes con IA', hint: 'Requiere también el agente de IA activo y su precio configurado', on: false },
 } as const satisfies Record<string, { label: string; hint: string; on: boolean }>;
 
@@ -25,6 +29,7 @@ export const MODULE_DISABLED_MESSAGE = 'Este módulo no está habilitado para tu
 export const PAGE_GATES: Record<string, ModuleKey | 'multiBranch' | 'aiAgent'> = {
   '/app/pos': 'pos', '/app/ventas': 'pos', '/app/caja': 'cash', '/app/ingreso': 'stockIn', '/app/ajustes': 'adjustments',
   '/app/kardex': 'kardex', '/app/reportes': 'reports', '/app/importar': 'bulkImport', '/app/traslados': 'multiBranch', '/app/agente': 'aiAgent',
+  '/app/creditos': 'credit', '/app/finanzas': 'finance', '/app/importaciones': 'imports',
 };
 
 export function pageEnabled(path: string, features: { modules: Modules; multiBranch: boolean; aiAgent: boolean }) {

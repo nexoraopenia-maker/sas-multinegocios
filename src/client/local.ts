@@ -9,7 +9,7 @@ export function applyPending(base: Snapshot, items: OutboxItem[]): Snapshot {
   const pending = items.filter((i) => i.status !== 'REJECTED');
   if (!pending.length) return base;
   const s: Snapshot = {
-    ...base, balances: base.balances.map((b) => ({ ...b })), lots: [...base.lots], customers: [...base.customers],
+    ...base, balances: base.balances.map((b) => ({ ...b })), lots: [...base.lots], customers: [...base.customers], receivables: base.receivables?.map((r) => ({ ...r })),
     transfers: base.transfers.map((t) => ({ ...t, items: t.items.map((i) => ({ ...i })) })), adjustments: [...base.adjustments],
   };
   const move = (branchId: string, variantId: string, lotId: string | null, delta: number) => {
@@ -31,6 +31,22 @@ export function applyPending(base: Snapshot, items: OutboxItem[]): Snapshot {
         if (p.branchId !== base.branchId) break;
         for (const i of p.items) takeOut(p.branchId, i.variantId, i.quantity, i.lotId);
         if (p.customer && !s.customers.some((c) => c.id === p.customer!.id)) s.customers.unshift(p.customer);
+        if (p.credit && s.receivables) {
+          const customerId = p.customer?.id ?? p.customerId ?? '';
+          const total = Math.round(p.items.reduce((sum, i) => sum + i.quantity * i.unitPrice - i.discount, 0) * 100) / 100;
+          const paid = p.payments.reduce((sum, x) => sum + x.amount, 0);
+          s.receivables.unshift({
+            id: `local:${p.saleId}`, saleId: p.saleId, receipt: `${p.series}-${String(p.number).padStart(6, '0')}`, customerId,
+            customerName: s.customers.find((c) => c.id === customerId)?.name ?? '', branchId: p.branchId, total, balance: Math.round((total - paid) * 100) / 100, dueDate: p.credit.dueDate ?? null,
+          });
+        }
+        break;
+      }
+      case 'credit.pay': {
+        const p = op.payload as Payload<'credit.pay'>;
+        const r = s.receivables?.find((x) => x.saleId === p.saleId);
+        if (r) r.balance = round3(r.balance - p.amount);
+        if (r && r.balance <= 0.004) s.receivables = s.receivables!.filter((x) => x !== r);
         break;
       }
       case 'stock.in': {

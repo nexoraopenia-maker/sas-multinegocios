@@ -11,10 +11,11 @@ export interface SessionUser {
 export interface BranchDto { id: string; code: string; name: string; address: string; active: boolean }
 export interface CategoryDto { id: string; name: string; tracksExpiry: boolean; attributes: AttributeDef[] }
 export interface ProductDto { id: string; categoryId: string; name: string; brand: string; description: string; tracksExpiry: boolean; attributes: AttributeValues; active: boolean }
-export interface VariantDto { id: string; productId: string; sku: string; barcode: string; attributes: AttributeValues; price: number; cost: number | null; minStock: number; active: boolean }
+export interface VariantDto { id: string; productId: string; sku: string; barcode: string; attributes: AttributeValues; price: number; wholesalePrice: number | null; wholesaleMinQty: number | null; cost: number | null; minStock: number; active: boolean }
 export interface LotDto { id: string; variantId: string; code: string; expiresAt: string | null }
 export interface BalanceDto { branchId: string; variantId: string; lotId: string | null; quantity: number }
 export interface CustomerDto { id: string; name: string; docNumber: string; phone: string; email: string }
+export interface ReceivableDto { id: string; saleId: string; receipt: string; customerId: string; customerName: string; branchId: string; total: number; balance: number; dueDate: string | null }
 export interface SettingsDto {
   currency: string; legalName: string; taxId: string; ticketFooter: string; expiryDaysAhead: number;
   alertExpiredEnabled: boolean; alertExpiringEnabled: boolean; alertLowStockEnabled: boolean;
@@ -36,6 +37,8 @@ export interface DeviceDto { deviceKey: string; branchId: string; series: string
 export interface Snapshot {
   takenAt: string; branchId: string; settings: SettingsDto; branches: BranchDto[]; categories: CategoryDto[];
   products: ProductDto[]; variants: VariantDto[]; lots: LotDto[]; balances: BalanceDto[]; customers: CustomerDto[];
+  /** Cuentas por cobrar abiertas (solo con el módulo de crédito y permiso de cobro). */
+  receivables?: ReceivableDto[];
   /** Estado para emitir comprobantes electrónicos (ausente en copias antiguas). */
   fiscal?: FiscalFacts;
   cashSession: CashSessionDto | null; transfers: TransferDto[]; adjustments: AdjustmentDto[]; openNotices: number;

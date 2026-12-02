@@ -1,4 +1,4 @@
-export type Role = 'SUPERADMIN' | 'ADMIN' | 'SUPERVISOR' | 'SELLER';
+export type Role = 'SUPERADMIN' | 'ADMIN' | 'SUPERVISOR' | 'SELLER' | 'CASHIER' | 'WAREHOUSE' | 'RESTOCKER';
 export type BusinessRole = Exclude<Role, 'SUPERADMIN'>;
 
 export const PERMISSIONS = [
@@ -9,6 +9,7 @@ export const PERMISSIONS = [
   'pos.sell', 'pos.discount', 'sale.void', 'sale.return',
   'cash.operate', 'cash.review',
   'reports.view', 'alerts.view', 'agent.use', 'notices.review',
+  'credit.sell', 'credit.collect', 'finance.view', 'imports.manage',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -17,18 +18,39 @@ const SELLER: Permission[] = ['catalog.view', 'pos.sell', 'cash.operate', 'alert
 const SUPERVISOR: Permission[] = [
   ...SELLER, 'catalog.manage', 'cost.view', 'stock.in', 'stock.adjust.request', 'stock.adjust.approve',
   'transfer.request', 'transfer.approve', 'transfer.operate', 'pos.discount', 'sale.void', 'sale.return',
-  'cash.review', 'reports.view', 'notices.review',
+  'cash.review', 'reports.view', 'notices.review', 'credit.sell', 'credit.collect',
 ];
+
+/** Caja: cobra, maneja su caja y las cuentas por cobrar. No toca inventario, precios ni configuración. */
+const CASHIER: Permission[] = [...SELLER, 'credit.sell', 'credit.collect'];
+
+/** Almacén: recibe mercadería, crea productos y mueve stock entre sedes (con aprobación del supervisor). */
+const WAREHOUSE: Permission[] = [
+  'catalog.view', 'catalog.manage', 'cost.view', 'stock.in', 'stock.adjust.request',
+  'transfer.request', 'transfer.operate', 'alerts.view', 'agent.use',
+];
+
+/**
+ * Reponedor (góndola): consulta, escanea y ve stock; pide reposición (traslado bodega → tienda) y mermas.
+ * Todo requiere aprobación del supervisor. Sin caja, sin SUNAT, sin precios ni costos, sin aprobar ajustes.
+ */
+const RESTOCKER: Permission[] = ['catalog.view', 'alerts.view', 'agent.use', 'stock.adjust.request', 'transfer.request', 'transfer.operate'];
 
 export const ROLE_PERMISSIONS: Record<BusinessRole, readonly Permission[]> = {
   ADMIN: PERMISSIONS,
   SUPERVISOR,
   SELLER,
+  CASHIER,
+  WAREHOUSE,
+  RESTOCKER,
 };
+
+/** Roles que el administrador puede asignar a los usuarios del negocio. */
+export const BUSINESS_ROLES = ['ADMIN', 'SUPERVISOR', 'CASHIER', 'SELLER', 'WAREHOUSE', 'RESTOCKER'] as const satisfies readonly BusinessRole[];
 
 /** Permisos que el administrador puede conceder individualmente a un vendedor. */
 export const GRANTABLE: Permission[] = [
-  'stock.in', 'stock.adjust.request', 'transfer.request', 'transfer.operate', 'pos.discount',
+  'stock.in', 'stock.adjust.request', 'transfer.request', 'transfer.operate', 'pos.discount', 'credit.sell',
 ];
 
 export function permissionsFor(role: Role, extra: string[] = []): Permission[] {
@@ -39,5 +61,5 @@ export function permissionsFor(role: Role, extra: string[] = []): Permission[] {
 }
 
 export const ROLE_LABELS: Record<Role, string> = {
-  SUPERADMIN: 'SuperAdmin', ADMIN: 'Administrador', SUPERVISOR: 'Supervisor', SELLER: 'Vendedor',
+  SUPERADMIN: 'SuperAdmin', ADMIN: 'Administrador', SUPERVISOR: 'Supervisor', SELLER: 'Vendedor', CASHIER: 'Caja', WAREHOUSE: 'Almacén', RESTOCKER: 'Reponedor',
 };

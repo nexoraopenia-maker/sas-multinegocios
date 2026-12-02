@@ -32,7 +32,7 @@ export async function superAdmin() {
 
 const ready = (userId: string) => withPlatform((tx) => tx.user.update({ where: { id: userId }, data: { mustChangePassword: false } }));
 
-export async function makeUser(admin: Ctx, role: 'SUPERVISOR' | 'SELLER', branchIds: string[], extra: string[] = []) {
+export async function makeUser(admin: Ctx, role: 'SUPERVISOR' | 'SELLER' | 'CASHIER' | 'WAREHOUSE' | 'RESTOCKER', branchIds: string[], extra: string[] = []) {
   const email = `${role.toLowerCase()}-${unique()}@tienda.test`;
   const { id } = await saveUser(admin, { name: role, email, role, branchIds, extraPermissions: extra, active: true, password: PASSWORD });
   await ready(id);

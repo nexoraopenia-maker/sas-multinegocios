@@ -24,8 +24,13 @@ export const payloads = {
     customerId: ref.nullish(),
     /** Comprobante electrónico pedido. Sin él, la venta es un comprobante interno. */
     fiscalDoc: z.enum(['BOLETA', 'FACTURA']).nullish(),
+    /** Venta al crédito: lo no cobrado en `payments` queda como cuenta por cobrar del cliente. Requiere el módulo `credit`. */
+    credit: z.object({ dueDate: z.string().date().nullish() }).nullish(),
     items: z.array(z.object({ variantId: ref, quantity: qty, unitPrice: amount, discount: amount.default(0), lotId: ref.nullish() })).min(1).max(200),
     payments: z.array(z.object({ method: paymentMethod, amount, reference: text.default('') })).max(10),
+  }),
+  'credit.pay': z.object({
+    paymentId: id, saleId: ref, method: paymentMethod.exclude(['VOUCHER']), amount: amount.positive(), reference: text.default(''), cashSessionId: id.nullish(),
   }),
   'sale.void': z.object({ saleId: ref, reason, cashSessionId: id.nullish() }),
   'sale.return': z.object({
@@ -76,7 +81,7 @@ export const operationSchema = z.object({
 export type Operation = z.infer<typeof operationSchema>;
 
 export const OPERATION_LABELS: Record<OperationType, string> = {
-  'sale.create': 'Venta', 'sale.void': 'Anulación', 'sale.return': 'Devolución', 'stock.in': 'Ingreso de mercadería',
+  'sale.create': 'Venta', 'sale.void': 'Anulación', 'credit.pay': 'Cobro de crédito', 'sale.return': 'Devolución', 'stock.in': 'Ingreso de mercadería',
   'adjustment.request': 'Solicitud de ajuste', 'adjustment.review': 'Revisión de ajuste',
   'transfer.request': 'Solicitud de traslado', 'transfer.review': 'Aprobación de traslado', 'transfer.cancel': 'Cancelación de traslado',
   'transfer.ship': 'Envío de traslado', 'transfer.receive': 'Recepción de traslado',
