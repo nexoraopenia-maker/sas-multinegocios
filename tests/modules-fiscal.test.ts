@@ -16,7 +16,7 @@ import { addDays, todayISO } from '@/shared/stock';
 import { makeBusiness, makeProduct, makeRegister, must, run, TEST_CERTIFICATE, TEST_CERTIFICATE_PASSWORD, type Business } from './helpers';
 
 const sunat = (over: object = {}) => ({
-  ruc: '20123456789', solUser: 'USUARIO', solPassword: 'clave-sol-de-prueba', certificateBase64: TEST_CERTIFICATE,
+  ruc: '20100070970', solUser: 'USUARIO', solPassword: 'clave-sol-de-prueba', certificateBase64: TEST_CERTIFICATE,
   certificatePassword: TEST_CERTIFICATE_PASSWORD, certificateExpiresAt: addDays(todayISO(), 365), environment: 'BETA' as const, ...over,
 });
 
@@ -165,7 +165,7 @@ describe('boletas y facturas dependen del certificado digital', () => {
       expect((await sell()).result.fiscal).toBe('NONE');
       expect(await docs()).toHaveLength(0);
       expect((await sell({ fiscalDoc: 'BOLETA' })).result.fiscal).toBe('QUEUED');
-      expect((await sell({ fiscalDoc: 'FACTURA', ...buyer('20123456789') })).result.fiscal).toBe('QUEUED');
+      expect((await sell({ fiscalDoc: 'FACTURA', ...buyer('20100070970') })).result.fiscal).toBe('QUEUED');
       expect((await docs()).map((d) => [d.docType, d.status])).toEqual([['03', 'QUEUED'], ['01', 'QUEUED']]);
       const snapshot = await buildSnapshot(await ctxOf(), b.main, randomUUID());
       expect(fiscalStatus(snapshot.fiscal!).ready).toBe(true);
@@ -175,7 +175,7 @@ describe('boletas y facturas dependen del certificado digital', () => {
     it('una factura sin RUC del cliente queda como comprobante interno', async () => {
       const before = (await docs()).length;
       for (const extra of [{ fiscalDoc: 'FACTURA' }, { fiscalDoc: 'FACTURA', ...buyer('12345678') }]) {
-        expect(await sell(extra)).toMatchObject({ result: { fiscal: 'BLOCKED', fiscalReason: expect.stringContaining('RUC del cliente') } });
+        expect(await sell(extra)).toMatchObject({ result: { fiscal: 'BLOCKED', fiscalReason: expect.stringContaining('RUC válido') } });
       }
       expect(await docs()).toHaveLength(before);
     });

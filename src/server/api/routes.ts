@@ -14,6 +14,8 @@ import { importProducts, importTemplate } from '../domain/import';
 import { checkPurchase, purchaseFile } from '../domain/purchases';
 import * as q from '../domain/queries';
 import { processOperation, registerDevice, type OpResult } from '../domain/sync';
+import { dispatchPending, listDocuments, sendDocument } from '../domain/fiscal-emit';
+import { importOrderInput, listOrders, moveInput, moveOrder, saveOrder } from '../domain/imports';
 import { creditLimitInput, financeSummary, importsStatus, setCreditLimit } from '../domain/credit';
 import { dashboard } from '../reports/dashboard';
 import { toPdf, toXlsx } from '../reports/export';
@@ -115,6 +117,9 @@ export const routes: Route[] = [
   { method: 'POST', path: 'cash/:id/review', module: 'cash', handler: async ({ ctx, params }) => q.reviewCash(ctx, params.id) },
   { method: 'POST', path: 'customers/credit-limit', module: 'credit', handler: async ({ req, ctx }) => setCreditLimit(ctx, await body(req, creditLimitInput)) },
   { method: 'GET', path: 'finance/summary', module: 'finance', handler: async ({ ctx, query }) => financeSummary(ctx, z.object({ branchId: z.string().optional() }).parse(query).branchId) },
+  { method: 'GET', path: 'imports/orders', module: 'imports', handler: async ({ ctx }) => listOrders(ctx) },
+  { method: 'POST', path: 'imports/orders', module: 'imports', handler: async ({ req, ctx }) => saveOrder(ctx, await body(req, importOrderInput)) },
+  { method: 'POST', path: 'imports/orders/:id/status', module: 'imports', handler: async ({ req, ctx, params }) => moveOrder(ctx, params.id, (await body(req, moveInput)).status) },
   { method: 'GET', path: 'imports/status', module: 'imports', handler: async ({ ctx }) => importsStatus(ctx) },
   { method: 'GET', path: 'notices', handler: async ({ ctx }) => q.listNotices(ctx) },
   { method: 'POST', path: 'notices/:id/resolve', handler: async ({ ctx, params }) => q.resolveNotice(ctx, params.id) },
@@ -128,6 +133,10 @@ export const routes: Route[] = [
   { method: 'POST', path: 'users', handler: async ({ req, ctx }) => admin.saveUser(ctx, await body(req, admin.userInput)) },
   { method: 'GET', path: 'sunat', handler: async ({ ctx }) => admin.getSunat(ctx) },
   { method: 'POST', path: 'sunat', handler: async ({ req, ctx }) => admin.saveSunat(ctx, await body(req, admin.sunatInput)) },
+
+  { method: 'GET', path: 'sunat/documents', handler: async ({ ctx }) => listDocuments(ctx) },
+  { method: 'POST', path: 'sunat/documents/:id/send', handler: async ({ ctx, params }) => sendDocument(ctx, params.id) },
+  { method: 'POST', path: 'sunat/dispatch', handler: async ({ ctx }) => dispatchPending(ctx) },
 
   // ── Reportes y agente ──
   { method: 'GET', path: 'dashboard', module: 'dashboard', handler: async ({ ctx, query }) =>

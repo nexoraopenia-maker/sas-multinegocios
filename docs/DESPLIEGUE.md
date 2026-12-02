@@ -44,7 +44,7 @@ Para el escaneo, además: activa *Agente de IA* en la cuenta y agrega en SuperAd
 
 ## 4. Actualizaciones
 
-> Esta versión añade las migraciones `20261128000000_purchase_scan`, `20261201000000_sunat_certificate_expiry` `20261202000000_food_importer` (roles, precio por mayor y cuentas por cobrar) y `20261203000000_credit_limit_wholesale_history` (cupo de crédito, cuotas e historial del precio por mayor) y `20261204000000_installments_restock` (cuotas con estado, modo de mora y registro de reposición). Aplícalas **antes** de desplegar el código.
+> Esta versión añade las migraciones `20261128000000_purchase_scan`, `20261201000000_sunat_certificate_expiry` `20261202000000_food_importer` (roles, precio por mayor y cuentas por cobrar) y `20261203000000_credit_limit_wholesale_history` (cupo de crédito, cuotas e historial del precio por mayor) y `20261204000000_installments_restock` (cuotas con estado, modo de mora y registro de reposición) y `20261205000000_fiscal_pipeline_imports` (numeración y estados de comprobantes electrónicos, series y órdenes de importación). Aplícalas **antes** de desplegar el código.
 
 1. Aplica primero las migraciones nuevas: `npm run db:migrate` (con `DIRECT_URL` de producción).
 2. Despliega. Los dispositivos descargan la versión nueva al recargar con conexión.
@@ -72,3 +72,7 @@ Nunca edites una migración ya aplicada: crea otra. Si una migración futura mod
 ## 8. Pruebas automáticas
 
 Define `TEST_DATABASE_URL` y `TEST_DIRECT_URL` apuntando a una base cuyo nombre contenga `test` (**se borra en cada ejecución**) y ejecuta `npm test`.
+
+
+## Envío de comprobantes electrónicos
+Por defecto (`SUNAT_MODE=off`) nada se envía: las boletas y facturas quedan en cola. Para enviar a un PSE/OSE configura en Vercel `SUNAT_MODE=http`, `SUNAT_HTTP_URL` (HTTPS) y `SUNAT_HTTP_TOKEN` y adapta el contrato descrito en `DECISIONES.md` al proveedor. `SUNAT_MODE=simulation` sirve solo para pruebas y no tiene valor tributario (en producción exige `SUNAT_ALLOW_SIMULATION=true`). El despacho es manual (`/app/comprobantes`).

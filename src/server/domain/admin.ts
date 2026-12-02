@@ -7,6 +7,7 @@ import { AppError, conflict, isUniqueViolation, notFound } from '../errors';
 import { assertPasswordPolicy, hashPassword } from '../password';
 import { readSettings } from './queries';
 import { fiscalStatus } from '@/shared/fiscal';
+import { isValidRuc, SERIES_PATTERN } from '@/shared/fiscal-docs';
 import { todayISO } from '@/shared/stock';
 import { assertCertificate } from '../sunat/certificate';
 import { encryptSecret } from '../sunat/crypto';
@@ -139,10 +140,12 @@ export async function saveUser(ctx: Ctx, input: z.infer<typeof userInput>) {
 }
 
 export const sunatInput = z.object({
-  ruc: z.string().regex(/^\d{11}$/, 'RUC de 11 dígitos'), solUser: z.string().min(1).max(30), solPassword: z.string().min(1).max(60),
+  ruc: z.string().regex(/^\d{11}$/, 'RUC de 11 dígitos').refine(isValidRuc, 'El RUC no es válido (dígito verificador)'), solUser: z.string().min(1).max(30), solPassword: z.string().min(1).max(60),
   certificateBase64: z.string().min(100).max(200_000), certificatePassword: z.string().max(100),
   /** Último día de vigencia del certificado (AAAA-MM-DD). */
   certificateExpiresAt: z.string().date('Indica la fecha de vencimiento del certificado'), environment: z.enum(['BETA', 'PRODUCCION']),
+  boletaSeries: z.string().trim().toUpperCase().regex(SERIES_PATTERN.BOLETA, 'La serie de boletas empieza con B y tiene 4 caracteres (p. ej. B001)').optional(),
+  facturaSeries: z.string().trim().toUpperCase().regex(SERIES_PATTERN.FACTURA, 'La serie de facturas empieza con F y tiene 4 caracteres (p. ej. F001)').optional(),
 });
 
 export async function getSunat(ctx: Ctx) {
@@ -150,8 +153,8 @@ export async function getSunat(ctx: Ctx) {
   needFeature(ctx, 'sunat');
   return withTenant(ctx.tenantId, async (tx) => {
     const c = await tx.sunatConfig.findUnique({ where: { tenantId: ctx.tenantId } });
-    const queued = await tx.electronicDocument.count({ where: { tenantId: ctx.tenantId, status: 'QUEUED' } });
-    return { configured: !!c, ruc: c?.ruc ?? '', solUser: c?.solUser ?? '', environment: c?.environment ?? 'BETA', queued, certificateExpiresAt: c?.certificateExpiresAt?.toISOString().slice(0, 10) ?? '', fiscal: fiscalStatus(await loadFiscalFacts(tx, ctx)) };
+    const queued = await tx.electronicDocument.count({ where: { tenantId: ctx.tenantId, status: { in: ['QUEUED', 'ERROR'] } } });
+    return { configured: !!c, ruc: c?.ruc ?? '', solUser: c?.solUser ?? '', environment: c?.environment ?? 'BETA', boletaSeries: c?.boletaSeries ?? 'B001', facturaSeries: c?.facturaSeries ?? 'F001', queued, certificateExpiresAt: c?.certificateExpiresAt?.toISOString().slice(0, 10) ?? '', fiscal: fiscalStatus(await loadFiscalFacts(tx, ctx)) };
   });
 }
 
@@ -161,7 +164,7 @@ export async function saveSunat(ctx: Ctx, input: z.infer<typeof sunatInput>) {
   if (input.certificateExpiresAt < todayISO()) throw new AppError('El certificado ya venció: carga uno vigente.', 400, 'BAD_CERTIFICATE');
   assertCertificate(input.certificateBase64, input.certificatePassword);
   const data = {
-    ruc: input.ruc, solUser: input.solUser, environment: input.environment, certificateExpiresAt: new Date(`${input.certificateExpiresAt}T00:00:00Z`),
+    ruc: input.ruc, solUser: input.solUser, environment: input.environment, boletaSeries: input.boletaSeries ?? 'B001', facturaSeries: input.facturaSeries ?? 'F001', certificateExpiresAt: new Date(`${input.certificateExpiresAt}T00:00:00Z`),
     solPasswordEnc: encryptSecret(input.solPassword), certificateEnc: encryptSecret(input.certificateBase64), certPasswordEnc: encryptSecret(input.certificatePassword),
   };
   await withTenant(ctx.tenantId, async (tx) => {

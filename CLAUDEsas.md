@@ -97,7 +97,7 @@ Ventas por periodo, sucursal, vendedor y producto; valorización de inventario; 
 - [x] 7. Offline-first: IndexedDB, cola de sincronización, conflictos
 - [x] 8. Agente de IA con límite de consumo
 - [x] 9. Reportes, pruebas, documentación y guía de despliegue
-- [x] 10. Extensión: QR de boleta o factura y facturación SUNAT con certificado digital — *QR implementado; SUNAT solo preparada (configuración cifrada y cola): la emisión electrónica sigue pendiente*
+- [x] 10. Extensión: QR de boleta o factura y facturación SUNAT con certificado digital — *QR implementado; SUNAT: cola, numeración, estados, CDR y reintentos con proveedor configurable (apagado por defecto); falta el XML UBL firmado con el .pfx y el envío directo a SUNAT*
 
 ## 13. Comandos y estructura
 

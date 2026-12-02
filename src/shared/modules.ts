@@ -27,14 +27,14 @@ export type Modules = Record<ModuleKey, boolean>;
 export const MODULE_DISABLED_MESSAGE = 'Este módulo no está habilitado para tu cuenta. Solo el proveedor puede activarlo.';
 
 /** Páginas de la aplicación que dependen de un módulo o de una función de la cuenta. */
-export const PAGE_GATES: Record<string, ModuleKey | 'multiBranch' | 'aiAgent'> = {
+export const PAGE_GATES: Record<string, ModuleKey | 'multiBranch' | 'aiAgent' | 'sunat'> = {
   '/app/pos': 'pos', '/app/ventas': 'pos', '/app/caja': 'cash', '/app/ingreso': 'stockIn', '/app/ajustes': 'adjustments',
   '/app/kardex': 'kardex', '/app/reportes': 'reports', '/app/importar': 'bulkImport', '/app/traslados': 'multiBranch', '/app/agente': 'aiAgent',
-  '/app/creditos': 'credit', '/app/finanzas': 'finance', '/app/importaciones': 'imports',
+  '/app/creditos': 'credit', '/app/finanzas': 'finance', '/app/importaciones': 'imports', '/app/comprobantes': 'sunat',
 };
 
-export function pageEnabled(path: string, features: { modules: Modules; multiBranch: boolean; aiAgent: boolean }) {
+export function pageEnabled(path: string, features: { modules: Modules; multiBranch: boolean; aiAgent: boolean; sunat: boolean }) {
   const gate = PAGE_GATES[path.replace(/\/$/, '')];
   if (!gate) return true;
-  return gate === 'multiBranch' || gate === 'aiAgent' ? features[gate] : features.modules[gate];
+  return gate === 'multiBranch' || gate === 'aiAgent' || gate === 'sunat' ? features[gate] : features.modules[gate];
 }

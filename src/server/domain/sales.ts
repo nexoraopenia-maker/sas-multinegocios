@@ -5,13 +5,13 @@ import { variantLabel } from '@/shared/snapshot';
 import type { AttributeValues } from '@/shared/attributes';
 import type { Payload } from '@/shared/operations';
 import { receiptNumber } from '@/shared/codes';
-import { FISCAL_DOCS, fiscalStatus } from '@/shared/fiscal';
+import { FISCAL_DOCS } from '@/shared/fiscal';
 import { audit } from '../audit';
 import { need, needBranch, needModule, type Ctx } from '../context';
 import { lock } from '../db';
 import { AppError, conflict, notFound } from '../errors';
 import { createSchedule, customerOverdue } from './credit';
-import { loadFiscalFacts } from './fiscal';
+import { queueElectronicDocument } from './fiscal-emit';
 import { addMovements, allocateOut, assertLot, getVariants, notice, type MovementInput } from './stock';
 import type { Handler } from './types';
 
@@ -180,19 +180,17 @@ export const createSale: Handler<'sale.create'> = async (tx, ctx, p, meta) => {
   let fiscal: 'NONE' | 'QUEUED' | 'BLOCKED' = 'NONE';
   let fiscalReason = '';
   if (p.fiscalDoc) {
-    const status = fiscalStatus(await loadFiscalFacts(tx, ctx));
-    const buyer = customerId ? (await tx.customer.findFirst({ where: { tenantId: ctx.tenantId, id: customerId } }))?.docNumber ?? '' : '';
-    if (!status.ready) fiscalReason = status.message;
-    else if (p.fiscalDoc === 'FACTURA' && !/^\d{11}$/.test(buyer.trim())) fiscalReason = 'La factura requiere el RUC del cliente (11 dígitos).';
-    if (fiscalReason) {
+    const buyer = customerId ? await tx.customer.findFirst({ where: { tenantId: ctx.tenantId, id: customerId } }) : null;
+    const queued = await queueElectronicDocument(tx, ctx, {
+      sale: { id: p.saleId, branchId: p.branchId, total: totals.total, occurredAt: meta.time }, fiscalDoc: p.fiscalDoc,
+      customer: buyer ? { name: buyer.name, docNumber: buyer.docNumber } : null,
+    });
+    if (queued.ok) fiscal = 'QUEUED';
+    else {
       fiscal = 'BLOCKED';
+      fiscalReason = queued.reason;
       await notice(tx, ctx.tenantId, 'FISCAL_BLOCKED',
         `Venta ${receiptNumber(p.series, p.number)}: no se pudo emitir ${FISCAL_DOCS[p.fiscalDoc].label.toLowerCase()}. ${fiscalReason} Quedó como comprobante interno.`, p.branchId, { saleId: p.saleId });
-    } else {
-      await tx.electronicDocument.create({
-        data: { tenantId: ctx.tenantId, saleId: p.saleId, docType: FISCAL_DOCS[p.fiscalDoc].code, detail: 'En cola: envío a SUNAT pendiente de implementación' },
-      });
-      fiscal = 'QUEUED';
     }
   }
   return { saleId: p.saleId, receipt: receiptNumber(p.series, p.number), total: totals.total, fiscal, fiscalReason, creditBalance, creditWarning };

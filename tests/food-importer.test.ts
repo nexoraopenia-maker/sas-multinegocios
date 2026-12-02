@@ -1,4 +1,5 @@
 import ExcelJS from 'exceljs';
+import http from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { NextRequest } from 'next/server';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -17,7 +18,13 @@ import { allocateFifo, applyAllocations, creditAvailable, installmentState, next
 import { missingForWholesale, priceFor, wholesaleApplies } from '@/shared/pricing';
 import { addDays, nextExpiry, todayISO } from '@/shared/stock';
 import { getSettings, saveBranch, saveSettings } from '@/server/domain/admin';
-import { makeBusiness, makeProduct, makeRegister, makeUser, must, run, stockOf, type Business } from './helpers';
+import { saveSunat } from '@/server/domain/admin';
+import { dispatchPending, listDocuments, sendDocument } from '@/server/domain/fiscal-emit';
+import { listOrders, moveOrder, saveOrder } from '@/server/domain/imports';
+import { chooseProvider } from '@/server/sunat/provider';
+import { isValidDni, isValidRuc, resolveBuyer, splitIgv } from '@/shared/fiscal-docs';
+import { allocateLandedCost, canMoveTo, isValidDua, totalExpenses, type ImportStatus } from '@/shared/imports';
+import { makeBusiness, makeProduct, makeRegister, makeUser, must, run, stockOf, TEST_CERTIFICATE, TEST_CERTIFICATE_PASSWORD, type Business } from './helpers';
 
 describe('roles operativos', () => {
   it('existen caja, almacén y reponedor, con etiqueta', () => {
@@ -785,5 +792,362 @@ describe('reposición dentro de una sola sucursal', () => {
     await modules({ restock: false });
     const restocker = (await makeUser(a.admin, 'RESTOCKER', [a.main])).ctx!;
     expect((await buildSnapshot(restocker, a.main, randomUUID())).restocked).toBeUndefined();
+  });
+});
+
+describe('comprobantes electrónicos: validaciones y numeración', () => {
+  it('valida RUC con dígito verificador y DNI', () => {
+    expect(isValidRuc('20100070970')).toBe(true);
+    expect(isValidRuc('20123456789')).toBe(false); // dígito verificador incorrecto
+    expect(isValidRuc('30100070970')).toBe(false); // prefijo no válido
+    expect(isValidRuc('2010007097')).toBe(false);
+    expect(isValidDni('12345678')).toBe(true);
+    expect(isValidDni('1234567')).toBe(false);
+  });
+
+  it('identifica al comprador: factura exige RUC; boleta desde S/ 700 exige documento', () => {
+    expect(resolveBuyer('FACTURA', 100, { name: 'X', docNumber: '12345678' })).toMatchObject({ ok: false });
+    expect(resolveBuyer('FACTURA', 100, null)).toMatchObject({ ok: false });
+    expect(resolveBuyer('FACTURA', 100, { name: 'Acme', docNumber: '20100070970' })).toMatchObject({ ok: true, buyer: { docType: '6' } });
+    expect(resolveBuyer('BOLETA', 699.99, null)).toMatchObject({ ok: true, buyer: { docType: '0', name: 'CLIENTES VARIOS' } });
+    expect(resolveBuyer('BOLETA', 700, null)).toMatchObject({ ok: false });
+    expect(resolveBuyer('BOLETA', 700, { name: 'Ana', docNumber: '12345678' })).toMatchObject({ ok: true, buyer: { docType: '1' } });
+    expect(resolveBuyer('BOLETA', 50, { name: 'Ana', docNumber: '1234' })).toMatchObject({ ok: false });
+  });
+
+  it('separa la base imponible y el IGV (los precios incluyen IGV)', () => {
+    expect(splitIgv(118)).toEqual({ taxable: 100, igv: 18, total: 118 });
+    const s = splitIgv(50);
+    expect(s.taxable + s.igv).toBeCloseTo(50, 2);
+  });
+});
+
+describe('emisión electrónica: proveedor, reintentos y estados', () => {
+  let b: Business, v: string, register: Awaited<ReturnType<typeof makeRegister>>;
+  const ctx = async () => (await authenticate(b.adminAuth.token)).ctx!;
+  const cert = (over: object = {}) => ({
+    ruc: '20100070970', solUser: 'USUARIO', solPassword: 'clave-sol-de-prueba', certificateBase64: TEST_CERTIFICATE, certificatePassword: TEST_CERTIFICATE_PASSWORD,
+    certificateExpiresAt: addDays(todayISO(), 365), environment: 'BETA' as const, ...over,
+  });
+  const sell = async (extra: object = {}, price = 50) => {
+    const sale = register.sale(v, 1, price, { fiscalDoc: 'BOLETA', ...extra });
+    return { sale, result: (await must(await ctx(), register.deviceKey, 'sale.create', sale)).result as { fiscal: string; fiscalReason: string } };
+  };
+  const doc = (saleId: string) => withTenant(b.tenantId, (tx) => tx.electronicDocument.findFirstOrThrow({ where: { saleId } }));
+  const env = (vars: Record<string, string | undefined>) => { for (const [k, val] of Object.entries(vars)) { if (val === undefined) delete process.env[k]; else process.env[k] = val; } };
+  const saved = { ...process.env };
+  beforeAll(async () => {
+    b = await makeBusiness({ sunat: true });
+    v = await makeProduct(b, { stock: 200, price: 50 });
+    await saveSunat(await ctx(), cert());
+    register = await makeRegister(await ctx(), b.main);
+  });
+  afterAll(() => { for (const k of ['SUNAT_MODE', 'SUNAT_HTTP_URL', 'SUNAT_HTTP_TOKEN', 'SUNAT_ALLOW_SIMULATION']) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; } });
+
+  it('asigna serie y correlativo sin repetir, con series configurables; guarda comprador e importes', async () => {
+    const a = await sell();
+    const c = await sell();
+    const f = await sell({ fiscalDoc: 'FACTURA', customer: { id: randomUUID(), name: 'Acme SAC', docNumber: '20100070970' } });
+    const [da, dc, df] = await Promise.all([doc(a.sale.saleId), doc(c.sale.saleId), doc(f.sale.saleId)]);
+    expect([da.series, da.number, dc.series, dc.number, df.series, df.number]).toEqual(['B001', 1, 'B001', 2, 'F001', 1]);
+    expect(df).toMatchObject({ buyerDocType: '6', buyerDocNumber: '20100070970', status: 'QUEUED' });
+    expect([Number(da.taxable), Number(da.igv), Number(da.total)]).toEqual([42.37, 7.63, 50]);
+    expect(da).toMatchObject({ buyerDocType: '0', buyerName: 'CLIENTES VARIOS' });
+    await saveSunat(await ctx(), cert({ boletaSeries: 'B002' }));
+    const next = await sell();
+    expect(await doc(next.sale.saleId)).toMatchObject({ series: 'B002', number: 1 });
+  });
+
+  it('boleta desde S/ 700 sin documento queda como comprobante interno con aviso', async () => {
+    const r = await sell({}, 700);
+    expect(r.result).toMatchObject({ fiscal: 'BLOCKED', fiscalReason: expect.stringContaining('700') });
+    expect(await withTenant(b.tenantId, (tx) => tx.electronicDocument.count({ where: { saleId: r.sale.saleId } }))).toBe(0);
+    expect((await sell({ customer: { id: randomUUID(), name: 'Ana', docNumber: '12345678' } }, 700)).result.fiscal).toBe('QUEUED');
+  });
+
+  it('elige el proveedor por entorno: apagado por defecto, simulación y HTTP con sus resguardos', () => {
+    expect(chooseProvider({}).provider).toBeNull();
+    expect(chooseProvider({ SUNAT_MODE: 'off' })).toMatchObject({ provider: null, reason: expect.stringContaining('SUNAT_MODE=off') });
+    expect(chooseProvider({ SUNAT_MODE: 'simulation' }).provider?.mode).toBe('simulation');
+    expect(chooseProvider({ SUNAT_MODE: 'simulation', NODE_ENV: 'production' }).provider).toBeNull();
+    expect(chooseProvider({ SUNAT_MODE: 'simulation', NODE_ENV: 'production', SUNAT_ALLOW_SIMULATION: 'true' }).provider?.mode).toBe('simulation');
+    expect(chooseProvider({ SUNAT_MODE: 'http', SUNAT_HTTP_URL: 'https://pse.example/api' }).provider).toBeNull(); // sin token
+    expect(chooseProvider({ SUNAT_MODE: 'http', SUNAT_HTTP_URL: 'http://pse.example/api', SUNAT_HTTP_TOKEN: 't' }).provider).toBeNull(); // sin HTTPS
+    expect(chooseProvider({ SUNAT_MODE: 'http', SUNAT_HTTP_URL: 'http://localhost:9/x', SUNAT_HTTP_TOKEN: 't', NODE_ENV: 'production' }).provider).toBeNull();
+    expect(chooseProvider({ SUNAT_MODE: 'http', SUNAT_HTTP_URL: 'https://pse.example/api', SUNAT_HTTP_TOKEN: 't' }).provider?.mode).toBe('http');
+  });
+
+  it('con el envío apagado el comprobante queda en cola, sin intentos ni cambios', async () => {
+    env({ SUNAT_MODE: undefined });
+    const { sale } = await sell();
+    const d = await doc(sale.saleId);
+    const r = await sendDocument(await ctx(), d.id);
+    expect(r).toMatchObject({ status: 'QUEUED', sent: false, detail: expect.stringContaining('SUNAT_MODE=off') });
+    expect(await doc(sale.saleId)).toMatchObject({ status: 'QUEUED', attempts: 0 });
+    expect((await dispatchPending(await ctx())).providerReady).toBe(false);
+  });
+
+  it('simulación: acepta marcando «sin valor tributario» y reenviar no duplica', async () => {
+    env({ SUNAT_MODE: 'simulation' });
+    const { sale } = await sell();
+    const d = await doc(sale.saleId);
+    const first = await sendDocument(await ctx(), d.id);
+    expect(first).toMatchObject({ status: 'ACCEPTED', sent: true });
+    const after = await doc(sale.saleId);
+    expect(after).toMatchObject({ simulated: true, providerMode: 'simulation', attempts: 1, cdrCode: '0' });
+    expect(after.cdrMessage).toContain('sin valor tributario');
+    const again = await sendDocument(await ctx(), d.id);
+    expect(again).toMatchObject({ status: 'ACCEPTED', sent: false });
+    expect((await doc(sale.saleId)).attempts).toBe(1);
+    expect(await withTenant(b.tenantId, (tx) => tx.auditLog.count({ where: { tenantId: b.tenantId, action: 'fiscal.send', entityId: d.id } }))).toBe(1);
+  });
+
+  it('un certificado vencido o la función apagada bloquean el envío sin perder el comprobante', async () => {
+    env({ SUNAT_MODE: 'simulation' });
+    const { sale } = await sell();
+    const d = await doc(sale.saleId);
+    const setExpiry = (date: Date) => withTenant(b.tenantId, (tx) => tx.sunatConfig.updateMany({ data: { certificateExpiresAt: date } }));
+    await setExpiry(new Date(`${addDays(todayISO(), -1)}T00:00:00Z`));
+    expect(await sendDocument(await ctx(), d.id)).toMatchObject({ status: 'QUEUED', sent: false, detail: expect.stringContaining('venció') });
+    expect((await doc(sale.saleId)).attempts).toBe(0);
+    await setExpiry(new Date(`${addDays(todayISO(), 365)}T00:00:00Z`));
+    expect((await sendDocument(await ctx(), d.id)).status).toBe('ACCEPTED');
+  });
+
+  describe('proveedor HTTP', () => {
+    let server: http.Server, url: string;
+    const calls: { key: string | undefined; auth: string | undefined; body: { series: string; number: number; totals: { total: number } } }[] = [];
+    let respond: (res: http.ServerResponse) => void = (res) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ accepted: true, cdrCode: '0', cdrMessage: 'La Boleta ha sido aceptada', ticket: 'T-1', hash: 'abc' })); };
+    beforeAll(async () => {
+      server = http.createServer((req, res) => {
+        let raw = '';
+        req.on('data', (c) => (raw += c));
+        req.on('end', () => { calls.push({ key: req.headers['idempotency-key'] as string, auth: req.headers.authorization, body: JSON.parse(raw) }); respond(res); });
+      });
+      await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+      url = `http://127.0.0.1:${(server.address() as { port: number }).port}/send`;
+    });
+    afterAll(() => new Promise<void>((r) => server.close(() => r())));
+    const ok = (extra: object = {}) => (res: http.ServerResponse) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ accepted: true, cdrCode: '0', cdrMessage: 'Aceptada', ...extra })); };
+    const useHttp = () => env({ SUNAT_MODE: 'http', SUNAT_HTTP_URL: url, SUNAT_HTTP_TOKEN: 'token-de-prueba', NODE_ENV: 'test' });
+
+    it('envía el comprobante estructurado con idempotencia y token, y guarda el CDR', async () => {
+      useHttp(); calls.length = 0; respond = ok({ ticket: 'T-9', hash: 'h9' });
+      const { sale } = await sell();
+      const d = await doc(sale.saleId);
+      expect(await sendDocument(await ctx(), d.id)).toMatchObject({ status: 'ACCEPTED', sent: true });
+      expect(calls).toHaveLength(1);
+      expect(calls[0].auth).toBe('Bearer token-de-prueba');
+      expect(calls[0].key).toBe(`${b.tenantId}:${d.series}-${d.number}`);
+      expect(calls[0].body).toMatchObject({ type: '03', series: d.series, number: d.number, issuer: { ruc: '20100070970' }, totals: { total: 50 } });
+      expect(await doc(sale.saleId)).toMatchObject({ simulated: false, providerMode: 'http', ticket: 'T-9', hash: 'h9', cdrMessage: 'Aceptada' });
+    });
+
+    it('un fallo del proveedor deja el comprobante en ERROR y el reintento conserva número y clave', async () => {
+      useHttp(); calls.length = 0;
+      respond = (res) => { res.writeHead(503); res.end('caído'); };
+      const { sale } = await sell();
+      const d = await doc(sale.saleId);
+      const fail = await sendDocument(await ctx(), d.id);
+      expect(fail).toMatchObject({ status: 'ERROR', sent: false });
+      const errored = await doc(sale.saleId);
+      expect(errored).toMatchObject({ status: 'ERROR', attempts: 1, series: d.series, number: d.number });
+      expect(errored.nextAttemptAt!.getTime()).toBeGreaterThan(Date.now());
+      // Aún no toca reintentar: el despacho automático lo omite; el manual sí lo envía.
+      expect((await dispatchPending(await ctx())).results.some((r) => r.id === d.id)).toBe(false);
+      respond = ok({ observations: ['4252 - El comprobante fue enviado fuera del plazo'] });
+      expect(await sendDocument(await ctx(), d.id)).toMatchObject({ status: 'ACCEPTED_OBS', sent: true });
+      const key = `${b.tenantId}:${d.series}-${d.number}`;
+      expect(calls.filter((c) => c.key === key)).toHaveLength(2); // dos intentos, siempre con la misma clave y número
+      expect(await doc(sale.saleId)).toMatchObject({ attempts: 2, number: d.number, nextAttemptAt: null });
+      expect((await doc(sale.saleId)).observations).toEqual(['4252 - El comprobante fue enviado fuera del plazo']);
+    });
+
+    it('el despacho automático reintenta lo vencido; credenciales o respuestas inválidas no se dan por aceptadas', async () => {
+      useHttp();
+      respond = (res) => { res.writeHead(401); res.end('{}'); };
+      const { sale } = await sell();
+      const d = await doc(sale.saleId);
+      expect(await sendDocument(await ctx(), d.id)).toMatchObject({ status: 'ERROR', detail: expect.stringContaining('credenciales') });
+      respond = (res) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('no es json'); };
+      await withTenant(b.tenantId, (tx) => tx.electronicDocument.update({ where: { id: d.id }, data: { nextAttemptAt: new Date(Date.now() - 1000) } }));
+      expect(await sendDocument(await ctx(), d.id)).toMatchObject({ status: 'ERROR', detail: expect.stringContaining('no válida') });
+      respond = ok();
+      await withTenant(b.tenantId, (tx) => tx.electronicDocument.update({ where: { id: d.id }, data: { nextAttemptAt: new Date(Date.now() - 1000) } }));
+      const batch = await dispatchPending(await ctx());
+      expect(batch.results.find((r) => r.id === d.id)).toMatchObject({ status: 'ACCEPTED', sent: true });
+    });
+
+    it('un rechazo es definitivo: no se reenvía y avisa al supervisor', async () => {
+      useHttp(); calls.length = 0;
+      respond = (res) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ accepted: false, cdrCode: '2335', cdrMessage: 'El documento electrónico ingresado ha sido alterado' })); };
+      const { sale } = await sell();
+      const d = await doc(sale.saleId);
+      expect(await sendDocument(await ctx(), d.id)).toMatchObject({ status: 'REJECTED', sent: true });
+      expect(await sendDocument(await ctx(), d.id)).toMatchObject({ status: 'REJECTED', sent: false });
+      expect(calls).toHaveLength(1);
+      expect(await withTenant(b.tenantId, (tx) => tx.supervisorNotice.count({ where: { tenantId: b.tenantId, type: 'FISCAL_REJECTED' } }))).toBe(1);
+      expect(await withTenant(b.tenantId, (tx) => tx.sale.findFirstOrThrow({ where: { id: sale.saleId } }))).toMatchObject({ status: 'COMPLETED' });
+    });
+
+    it('envíos simultáneos del mismo comprobante llaman al proveedor una sola vez', async () => {
+      useHttp(); calls.length = 0;
+      respond = (res) => setTimeout(() => ok()(res), 250);
+      const { sale } = await sell();
+      const d = await doc(sale.saleId);
+      const results = await Promise.allSettled([sendDocument(await ctx(), d.id), sendDocument(await ctx(), d.id)]);
+      expect(calls).toHaveLength(1);
+      expect(results.filter((r) => r.status === 'fulfilled' && (r.value as { sent: boolean }).sent)).toHaveLength(1);
+      expect((await doc(sale.saleId)).status).toBe('ACCEPTED');
+    });
+  });
+
+  it('solo quien administra la configuración envía, y cada negocio ve solo sus comprobantes', async () => {
+    env({ SUNAT_MODE: 'simulation' });
+    const { sale } = await sell();
+    const d = await doc(sale.saleId);
+    const seller = (await makeUser(b.admin, 'SELLER', [b.main])).ctx!;
+    await expect(sendDocument(seller, d.id)).rejects.toMatchObject({ status: 403 });
+    await expect(listDocuments(seller)).rejects.toMatchObject({ status: 403 });
+    const other = await makeBusiness({ sunat: true });
+    await expect(sendDocument(other.admin, d.id)).rejects.toMatchObject({ status: 404 });
+    expect(await listDocuments(other.admin)).toEqual([]);
+    expect((await listDocuments(await ctx())).some((x) => x.id === d.id)).toBe(true);
+  });
+
+  it('sin la función fiscal no hay envío ni listado (403 FEATURE_DISABLED)', async () => {
+    const off = await makeBusiness();
+    await expect(listDocuments(off.admin)).rejects.toMatchObject({ code: 'FEATURE_DISABLED' });
+    expect(parseFeatures({}).sunat).toBe(false);
+  });
+});
+
+describe('módulo Importaciones / Aduanas: órdenes y costo puesto en almacén', () => {
+  const expenses = { freight: 300, insurance: 60, duties: 240, otherCosts: 100 };
+  it('prorratea los gastos por valor FOB y la suma cuadra al céntimo', () => {
+    const lines = allocateLandedCost([
+      { variantId: 'a', quantity: 100, unitFob: 2 }, { variantId: 'b', quantity: 50, unitFob: 4 }, { variantId: 'c', quantity: 10, unitFob: 10 },
+    ], 3.75, expenses);
+    expect(lines.map((l) => l.fobPen)).toEqual([750, 750, 375]);
+    expect(lines.reduce((s, l) => s + l.expenseShare, 0)).toBeCloseTo(totalExpenses(expenses), 2);
+    expect(lines[0].expenseShare).toBeCloseTo(280, 2); // 700 × 750 / 1875
+    expect(lines[0].landedUnit).toBeCloseTo((750 + 280) / 100, 3);
+    // Sin valor FOB, se reparte en partes iguales.
+    expect(allocateLandedCost([{ variantId: 'a', quantity: 1, unitFob: 0 }, { variantId: 'b', quantity: 1, unitFob: 0 }], 1, { freight: 10, insurance: 0, duties: 0, otherCosts: 0 }).map((l) => l.expenseShare)).toEqual([5, 5]);
+  });
+
+  it('el embarque solo avanza hacia delante y «recibido» no es manual', () => {
+    expect(canMoveTo('ORDERED', 'IN_TRANSIT')).toBe(true);
+    expect(canMoveTo('ORDERED', 'NATIONALIZED')).toBe(false);
+    expect(canMoveTo('ARRIVED', 'IN_TRANSIT')).toBe(false);
+    expect(canMoveTo('NATIONALIZED', 'RECEIVED')).toBe(false);
+    expect(canMoveTo('RECEIVED', 'CANCELLED')).toBe(false);
+    expect(isValidDua('118-2026-10-123456')).toBe(true);
+    expect(isValidDua('12')).toBe(false);
+    expect(isValidDua('DUA 1')).toBe(false);
+  });
+
+  describe('en el servidor', () => {
+    let a: Business, v1: string, v2: string, expiring: string;
+    const modules = (on: boolean) => updateFeatures(a.root, a.tenantId, { ...parseFeatures({}), modules: { ...parseFeatures({}).modules, imports: on } });
+    const admin = async () => (await authenticate(a.adminAuth.token)).ctx!;
+    const get = async (path: string, token: string) => {
+      const res = await dispatch(routes, new NextRequest(`http://localhost/api/${path}`, { headers: { cookie: `sid=${token}` } }), path.split('/'));
+      return { status: res.status, body: res.status >= 400 ? ((await res.json()) as { code: string }) : null };
+    };
+    const order = (over: object = {}) => ({
+      branchId: a.main, supplierName: 'Shenzhen Foods Co.', supplierCountry: 'China', supplierDoc: 'INV-2026-001', dua: null, currency: 'USD' as const, exchangeRate: 3.75,
+      ...expenses, etaDate: addDays(todayISO(), 20), notes: '', items: [{ variantId: v1, quantity: 100, unitFob: 2 }, { variantId: v2, quantity: 50, unitFob: 4 }], ...over,
+    });
+    const advance = async (id: string, steps: ImportStatus[]) => { for (const s of steps) await moveOrder(await admin(), id, s); };
+    beforeAll(async () => {
+      a = await makeBusiness();
+      v1 = await makeProduct(a, { stock: 0, price: 9 });
+      v2 = await makeProduct(a, { stock: 0, price: 20 });
+      expiring = await makeProduct(a, { categoryId: a.food, tracksExpiry: true, stock: 0 });
+    });
+    afterAll(disconnect);
+
+    it('apagado por defecto: 403 FEATURE_DISABLED en el servidor y página oculta', async () => {
+      for (const path of ['imports/orders', 'imports/status']) expect(await get(path, a.adminAuth.token)).toMatchObject({ status: 403, body: { code: 'FEATURE_DISABLED' } });
+      await expect(saveOrder(await admin(), order())).rejects.toMatchObject({ code: 'FEATURE_DISABLED' });
+      expect(pageEnabled('/app/importaciones', (await admin()).features)).toBe(false);
+    });
+
+    it('flujo completo: crear, avanzar, nacionalizar con DUA y recibir con costo prorrateado', async () => {
+      await modules(true);
+      const created = await saveOrder(await admin(), order());
+      expect(created).toMatchObject({ reference: 'IMP-000001', status: 'ORDERED', dua: null });
+      await expect(moveOrder(await admin(), created.id, 'NATIONALIZED')).rejects.toMatchObject({ status: 409 });
+      await advance(created.id, ['IN_TRANSIT', 'ARRIVED']);
+      await expect(moveOrder(await admin(), created.id, 'NATIONALIZED')).rejects.toThrow(/DAM\/DUA/);
+      await expect(saveOrder(await admin(), order({ id: created.id, dua: 'X' }))).rejects.toThrow(/DAM\/DUA/);
+      await saveOrder(await admin(), order({ id: created.id, dua: '118-2026-10-123456' }));
+      await advance(created.id, ['NATIONALIZED']);
+      const recv = { orderId: created.id, branchId: a.main, lots: [] };
+      // Receta: FOB 2×100×3.75 = 750 y 4×50×3.75 = 750; gastos 700 → 350 + 350.
+      const r = await must(await admin(), randomUUID(), 'import.receive', recv);
+      expect(r.result).toMatchObject({ reference: 'IMP-000001' });
+      expect(await stockOf(a.tenantId, a.main, v1)).toBe(100);
+      expect(await stockOf(a.tenantId, a.main, v2)).toBe(50);
+      const variants = await withTenant(a.tenantId, (tx) => tx.variant.findMany({ where: { id: { in: [v1, v2] } } }));
+      expect(Number(variants.find((x) => x.id === v1)!.cost)).toBe(11); // (750 + 350) / 100
+      expect(Number(variants.find((x) => x.id === v2)!.cost)).toBe(22); // (750 + 350) / 50
+      expect(await withTenant(a.tenantId, (tx) => tx.importOrder.findFirstOrThrow({ where: { id: created.id } }))).toMatchObject({ status: 'RECEIVED' });
+      const items = await withTenant(a.tenantId, (tx) => tx.importOrderItem.findMany({ where: { orderId: created.id } }));
+      expect(items.map((i) => Number(i.landedUnitCost)).sort()).toEqual([11, 22]);
+      const mov = await withTenant(a.tenantId, (tx) => tx.stockMovement.findFirst({ where: { variantId: v1, type: 'PURCHASE' } }));
+      expect(mov?.reason).toBe('Importación IMP-000001');
+      // Recibir de nuevo se rechaza sin cambiar el stock; la misma operación repetida es idempotente.
+      const again = await run(await admin(), randomUUID(), 'import.receive', recv);
+      expect(again.status).toBe('REJECTED');
+      expect(await stockOf(a.tenantId, a.main, v1)).toBe(100);
+      await expect(saveOrder(await admin(), order({ id: created.id }))).rejects.toMatchObject({ status: 409 });
+    });
+
+    it('no se recibe antes de nacionalizar; un producto con vencimiento exige su fecha y nada queda a medias', async () => {
+      const o = await saveOrder(await admin(), order({ dua: '118-2026-10-000777', items: [{ variantId: expiring, quantity: 10, unitFob: 1 }] }));
+      expect((await run(await admin(), randomUUID(), 'import.receive', { orderId: o.id, branchId: a.main })).status).toBe('REJECTED');
+      await advance(o.id, ['IN_TRANSIT', 'ARRIVED', 'NATIONALIZED']);
+      const noDate = await run(await admin(), randomUUID(), 'import.receive', { orderId: o.id, branchId: a.main });
+      expect(noDate).toMatchObject({ status: 'REJECTED', error: expect.stringContaining('vencimiento') });
+      expect(await stockOf(a.tenantId, a.main, expiring)).toBe(0);
+      expect(await withTenant(a.tenantId, (tx) => tx.importOrder.findFirstOrThrow({ where: { id: o.id } }))).toMatchObject({ status: 'NATIONALIZED' });
+      await must(await admin(), randomUUID(), 'import.receive', { orderId: o.id, branchId: a.main, lots: [{ variantId: expiring, lotCode: 'LT-1', expiresAt: addDays(todayISO(), 200) }] });
+      expect(await stockOf(a.tenantId, a.main, expiring)).toBe(10);
+    });
+
+    it('una orden cancelada no se recibe y no se puede reabrir', async () => {
+      const o = await saveOrder(await admin(), order());
+      await moveOrder(await admin(), o.id, 'CANCELLED');
+      await expect(moveOrder(await admin(), o.id, 'IN_TRANSIT')).rejects.toMatchObject({ status: 409 });
+      expect((await run(await admin(), randomUUID(), 'import.receive', { orderId: o.id, branchId: a.main })).status).toBe('REJECTED');
+    });
+
+    it('reponedor, almacén, caja y supervisor no ven costos de importación ni DUA; otros negocios tampoco', async () => {
+      for (const role of ['RESTOCKER', 'WAREHOUSE', 'CASHIER', 'SUPERVISOR'] as const) {
+        const u = await makeUser(a.admin, role, [a.main, a.second]);
+        expect(await get('imports/orders', u.token), role).toMatchObject({ status: 403, body: { code: 'FORBIDDEN' } });
+        await expect(listOrders(u.ctx!)).rejects.toMatchObject({ status: 403 });
+        const op = await run(u.ctx!, randomUUID(), 'import.receive', { orderId: randomUUID(), branchId: a.main });
+        expect(op.status, role).not.toBe('APPLIED');
+      }
+      const restocker = (await makeUser(a.admin, 'RESTOCKER', [a.main])).ctx!;
+      const snap = JSON.stringify(await buildSnapshot(restocker, a.main, randomUUID()));
+      expect(snap).not.toMatch(/118-2026-10-123456|Shenzhen|IMP-0000|unitFob|landedUnitCost|duties|freight/);
+      const mine = await listOrders(await admin());
+      expect(mine.length).toBeGreaterThan(0);
+      const other = await makeBusiness();
+      await updateFeatures(other.root, other.tenantId, { ...parseFeatures({}), modules: { ...parseFeatures({}).modules, imports: true } });
+      const otherAdmin = (await authenticate(other.adminAuth.token)).ctx!;
+      expect(await listOrders(otherAdmin)).toEqual([]);
+      await expect(moveOrder(otherAdmin, mine[0].id, 'CANCELLED')).rejects.toMatchObject({ status: 404 });
+    });
+
+    it('al apagar el módulo, el servidor vuelve a rechazarlo', async () => {
+      await modules(false);
+      expect(await get('imports/orders', a.adminAuth.token)).toMatchObject({ status: 403, body: { code: 'FEATURE_DISABLED' } });
+      expect((await run(await admin(), randomUUID(), 'import.receive', { orderId: randomUUID(), branchId: a.main })).error).toMatch(/módulo/i);
+    });
   });
 });

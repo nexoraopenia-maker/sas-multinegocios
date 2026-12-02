@@ -117,11 +117,11 @@ export async function financeSummary(ctx: Ctx, branchId?: string) {
   });
 }
 
-/** Módulo Importaciones / Aduanas: por ahora solo confirma que el acceso está habilitado. */
+/** Módulo Importaciones / Aduanas: confirma que el acceso está habilitado. */
 export async function importsStatus(ctx: Ctx) {
   need(ctx, 'imports.manage');
   needModule(ctx, 'imports');
-  return { enabled: true, ready: false, message: 'El módulo está habilitado. Sus funciones (órdenes de importación, costos de aduana, DUA) aún no están implementadas.' };
+  return { enabled: true, ready: true, message: 'Órdenes de importación habilitadas.' };
 }
 
 export const creditLimitInput = z.object({ customerId: z.string(), creditLimit: z.number().min(0).max(10_000_000).multipleOf(0.01).nullable() });

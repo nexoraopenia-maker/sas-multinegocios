@@ -6,7 +6,7 @@ import type { Permission } from '@/shared/permissions';
 import { ROLE_LABELS } from '@/shared/permissions';
 import { StoreProvider, useStore } from '../store';
 
-type NavItem = { href: string; label: string; icon: string; show?: Permission[]; feature?: 'multiBranch' | 'aiAgent'; module?: ModuleKey };
+type NavItem = { href: string; label: string; icon: string; show?: Permission[]; feature?: 'multiBranch' | 'aiAgent' | 'sunat'; module?: ModuleKey };
 const NAV: NavItem[] = [
   { href: '/app', label: 'Inicio', icon: '🏠' },
   { href: '/app/pos', label: 'Vender', icon: '🛒', show: ['pos.sell'], module: 'pos' },
@@ -20,6 +20,7 @@ const NAV: NavItem[] = [
   { href: '/app/traslados', label: 'Traslados', icon: '🚚', show: ['transfer.request', 'transfer.approve', 'transfer.operate'], feature: 'multiBranch' },
   { href: '/app/kardex', label: 'Kárdex', icon: '📒', show: ['catalog.view'], module: 'kardex' },
   { href: '/app/etiquetas', label: 'Etiquetas', icon: '🏷️', show: ['catalog.manage'] },
+  { href: '/app/comprobantes', label: 'Comprobantes SUNAT', icon: '📨', show: ['settings.manage'], feature: 'sunat' },
   { href: '/app/finanzas', label: 'Finanzas', icon: '💼', show: ['finance.view'], module: 'finance' },
   { href: '/app/importaciones', label: 'Importaciones', icon: '🚢', show: ['imports.manage'], module: 'imports' },
   { href: '/app/avisos', label: 'Avisos', icon: '🔔', show: ['notices.review'] },
