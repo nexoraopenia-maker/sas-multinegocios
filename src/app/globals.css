@@ -97,7 +97,8 @@ dl .total { font-size: 1.4rem; font-weight: 800; }
 input.qty { width: 100px; flex: none; text-align: right; }
 .big-text { font-size: 1.3rem; font-weight: 800; }
 .picker { margin: .4rem 0; }
-.camera { width: 100%; max-height: 60dvh; border-radius: 8px; background: #000; }
+.camera { display: block; width: 100%; max-height: 50dvh; border-radius: 8px; background: #000; }
+.scan-frame { border: 3px solid transparent; border-radius: 10px; } .scan-frame.hit { border-color: var(--ok); }
 .modal { width: min(620px, calc(100vw - 1rem)); max-height: 94dvh; padding: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); color: var(--ink); }
 .modal::backdrop { background: rgb(0 0 0 / .5); }
 .modal > header { display: flex; justify-content: space-between; align-items: center; padding: .5rem 1rem; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--bg); z-index: 1; }

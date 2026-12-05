@@ -4,6 +4,7 @@ import { api } from '@/client/api';
 import { useStore } from '@/client/store';
 import { Field, Notice, Page, useAction, useQueryParam } from '@/client/ui/kit';
 import { ScanButton } from '@/client/ui/Scanner';
+import { matchCode } from '@/shared/scan';
 import type { AttributeDef } from '@/shared/attributes';
 import type { Snapshot } from '@/shared/snapshot';
 
@@ -48,6 +49,19 @@ function ProductForm({ id, view }: { id: string | null; view: Snapshot }) {
   const patch = (i: number, p: Partial<VariantForm>) => setVariants((old) => old.map((v, j) => (j === i ? { ...v, ...p } : v)));
   const pick = (values: Values, defs: AttributeDef[]) => Object.fromEntries(defs.map((d) => [d.key, values[d.key] ?? '']).filter(([, v]) => v !== ''));
 
+  // Al escanear el código de un producto se avisa si ya lo usa otra variante (el servidor también lo impide).
+  const scanBarcode = (i: number, code: string) => {
+    const others = view.variants.filter((x) => x.id !== variants[i].id);
+    const used = matchCode(others, code, (x) => x);
+    const clash = used.kind === 'ambiguous' ? used.items[0] : used.kind === 'none' ? null : used.item;
+    if (clash || variants.some((x, j) => j !== i && x.barcode === code)) {
+      const name = clash && view.products.find((p) => p.id === clash.productId)?.name;
+      return { ok: false, text: `El código ${code} ya está en uso${name ? ` por ${name}` : ' en otra variante'}.` };
+    }
+    patch(i, { barcode: code });
+    return { ok: true, text: `Código ${code}` };
+  };
+
   const save = () => run(async () => {
     const r = await api<{ id: string }>('catalog/products', { body: {
       ...form, id: id ?? undefined, branchId, attributes: pick(form.attributes, productDefs),
@@ -90,7 +104,7 @@ function ProductForm({ id, view }: { id: string | null; view: Snapshot }) {
               <Field label="Costo"><input inputMode="decimal" value={v.cost} onChange={(e) => patch(i, { cost: e.target.value })} /></Field>
               <Field label="Stock mínimo"><input inputMode="decimal" value={v.minStock} onChange={(e) => patch(i, { minStock: e.target.value })} /></Field>
               <Field label="SKU" hint="Vacío: se genera"><input value={v.sku} onChange={(e) => patch(i, { sku: e.target.value })} /></Field>
-              <Field label="Código de barras / QR" hint="Vacío: se genera"><span className="row nowrap"><input className="grow" value={v.barcode} onChange={(e) => patch(i, { barcode: e.target.value })} /><ScanButton label="" onCode={(code) => patch(i, { barcode: code })} /></span></Field>
+              <Field label="Código de barras / QR" hint="Vacío: se genera"><span className="row nowrap"><input className="grow" value={v.barcode} onChange={(e) => patch(i, { barcode: e.target.value })} /><ScanButton label="" manualLabel="Código de barras" onCode={(code) => scanBarcode(i, code)} /></span></Field>
               {!v.id && can('stock.in') && <Field label="Stock inicial (sucursal actual)"><input inputMode="decimal" value={v.initialStock} onChange={(e) => patch(i, { initialStock: e.target.value })} /></Field>}
               {!v.id && form.tracksExpiry && n(v.initialStock) > 0 && <>
                 <Field label="Vence *"><input type="date" required value={v.expiresAt} onChange={(e) => patch(i, { expiresAt: e.target.value })} /></Field>

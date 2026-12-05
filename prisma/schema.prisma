@@ -643,6 +643,10 @@ model SunatConfig {
   /// Series de los comprobantes: B... boletas, F... facturas.
   boletaSeries    String   @default("B001")
   facturaSeries   String   @default("F001")
+  /// Datos del emisor que viajan en el XML (razón social vacía = la de la configuración del negocio).
+  legalName       String   @default("")
+  address         String   @default("")
+  ubigeo          String   @default("")
   updatedAt       DateTime @updatedAt
 }
 
@@ -666,7 +670,7 @@ model ElectronicDocument {
   taxable        Decimal  @default(0) @db.Decimal(12, 2)
   igv            Decimal  @default(0) @db.Decimal(12, 2)
   total          Decimal  @default(0) @db.Decimal(12, 2)
-  /// QUEUED | SENDING | ACCEPTED | ACCEPTED_OBS | REJECTED | ERROR (SENT: versiones anteriores)
+  /// QUEUED | SENDING | ACCEPTED | ACCEPTED_OBS | REJECTED | ERROR | VOIDED (venta anulada antes de enviar; SENT: versiones anteriores)
   status    String   @default("QUEUED")
   detail    String   @default("")
   attempts       Int       @default(0)
@@ -678,10 +682,19 @@ model ElectronicDocument {
   observations   Json      @default("[]")
   ticket         String?
   hash           String?
-  /// simulation | http. Un comprobante simulado no tiene valor tributario.
+  /// simulation | sunat | http. Un comprobante simulado o enviado a Beta no tiene valor tributario.
   providerMode   String?
   simulated      Boolean   @default(false)
   acceptedAt     DateTime?
+  /// Entorno de SUNAT al que se envió: BETA | PRODUCCION.
+  environment    String?
+  /// XML UBL firmado y su nombre de archivo (RUC-TIPO-SERIE-NÚMERO).
+  xml            String?
+  xmlName        String?
+  /// true: pudo haber llegado a SUNAT; los reintentos deben reenviar exactamente este XML.
+  xmlLocked      Boolean   @default(false)
+  /// Constancia de recepción (CDR): ZIP en base64.
+  cdr            String?
   createdAt DateTime @default(now())
   updatedAt DateTime @default(now()) @updatedAt
 

@@ -3,8 +3,8 @@ import { useEffect, useState } from 'react';
 import { api } from '@/client/api';
 import { useStore } from '@/client/store';
 import { Field, Modal, Notice, Page, useAction, useLoad } from '@/client/ui/kit';
+import { SunatSettings } from '@/client/ui/SunatSettings';
 import { BUSINESS_ROLES, GRANTABLE, ROLE_LABELS, type BusinessRole, type Permission } from '@/shared/permissions';
-import type { FiscalStatus } from '@/shared/fiscal';
 import type { SettingsDto } from '@/shared/snapshot';
 
 type Branch = { id?: string; code: string; name: string; address: string; active: boolean };
@@ -33,7 +33,7 @@ export default function Config() {
       {tab === 'business' && <Business />}
       {tab === 'branches' && <Branches openNew={newBranch} />}
       {tab === 'users' && <Users />}
-      {tab === 'sunat' && <Sunat />}
+      {tab === 'sunat' && <SunatSettings />}
     </Page>
   );
 }
@@ -148,38 +148,5 @@ function Users() {
         </Modal>
       )}
     </div>
-  );
-}
-
-function Sunat() {
-  const { data, error, reload } = useLoad(() => api<{ configured: boolean; ruc: string; solUser: string; environment: string; boletaSeries: string; facturaSeries: string; queued: number; certificateExpiresAt: string; fiscal: FiscalStatus }>('sunat'), []);
-  const [f, setF] = useState({ ruc: '', solUser: '', solPassword: '', certificateBase64: '', certificatePassword: '', certificateExpiresAt: '', environment: 'BETA', boletaSeries: 'B001', facturaSeries: 'F001' });
-  useEffect(() => { if (data) setF((old) => ({ ...old, boletaSeries: data.boletaSeries, facturaSeries: data.facturaSeries, ruc: old.ruc || data.ruc, solUser: old.solUser || data.solUser })); }, [data]);
-  const { busy, message, run } = useAction();
-  const readFile = async (file?: File) => {
-    if (!file) return;
-    const url = await new Promise<string>((resolve) => { const r = new FileReader(); r.onload = () => resolve(String(r.result)); r.readAsDataURL(file); });
-    setF((old) => ({ ...old, certificateBase64: url.split(',')[1] ?? '' }));
-  };
-  return (
-    <form className="card stack narrow" onSubmit={(e) => { e.preventDefault(); void run(async () => { await api('sunat', { body: f }); reload(); return 'Datos guardados de forma cifrada'; }); }}>
-      <p className="msg info">Solo las ventas con boleta o factura elegidas, y con certificado vigente, se encolan. El envío depende del modo configurado en el servidor: revisa <a href="/app/comprobantes">Comprobantes SUNAT</a>.</p>
-      {data && <p className={`msg ${data.fiscal.ready && (data.fiscal.daysLeft ?? 99) > 30 ? 'ok' : 'error'}`} role="status"><b>Estado para emitir:</b> {data.fiscal.message}</p>}
-      {error && <p className="msg info">{error}</p>}
-      {data?.configured && <p>Configurado: RUC {data.ruc} · {data.environment} · vence {data.certificateExpiresAt || 'sin fecha'} · {data.queued} comprobantes en cola</p>}
-      <Field label="RUC"><input required pattern="\d{11}" value={f.ruc} onChange={(e) => setF({ ...f, ruc: e.target.value })} /></Field>
-      <Field label="Usuario SOL"><input required value={f.solUser} onChange={(e) => setF({ ...f, solUser: e.target.value })} /></Field>
-      <Field label="Clave SOL"><input type="password" required autoComplete="off" value={f.solPassword} onChange={(e) => setF({ ...f, solPassword: e.target.value })} /></Field>
-      <Field label="Certificado digital (.pfx / .p12)"><input type="file" accept=".pfx,.p12" required onChange={(e) => void readFile(e.target.files?.[0])} /></Field>
-      <Field label="Vence el (último día de vigencia)" hint="Está en los datos del certificado; sin esta fecha no se puede emitir"><input type="date" required value={f.certificateExpiresAt} onChange={(e) => setF({ ...f, certificateExpiresAt: e.target.value })} /></Field>
-      <Field label="Contraseña del certificado"><input type="password" autoComplete="off" value={f.certificatePassword} onChange={(e) => setF({ ...f, certificatePassword: e.target.value })} /></Field>
-      <div className="grid2">
-        <Field label="Serie de boletas" hint="B + 3 caracteres"><input required pattern="B[A-Za-z0-9]{3}" value={f.boletaSeries} onChange={(e) => setF({ ...f, boletaSeries: e.target.value.toUpperCase() })} /></Field>
-        <Field label="Serie de facturas" hint="F + 3 caracteres"><input required pattern="F[A-Za-z0-9]{3}" value={f.facturaSeries} onChange={(e) => setF({ ...f, facturaSeries: e.target.value.toUpperCase() })} /></Field>
-      </div>
-      <Field label="Entorno"><select value={f.environment} onChange={(e) => setF({ ...f, environment: e.target.value })}><option value="BETA">Pruebas (beta)</option><option value="PRODUCCION">Producción</option></select></Field>
-      <Notice message={message} />
-      <button className="btn primary" disabled={busy}>Guardar</button>
-    </form>
   );
 }

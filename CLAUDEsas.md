@@ -97,7 +97,7 @@ Ventas por periodo, sucursal, vendedor y producto; valorización de inventario; 
 - [x] 7. Offline-first: IndexedDB, cola de sincronización, conflictos
 - [x] 8. Agente de IA con límite de consumo
 - [x] 9. Reportes, pruebas, documentación y guía de despliegue
-- [x] 10. Extensión: QR de boleta o factura y facturación SUNAT con certificado digital — *QR implementado; SUNAT: cola, numeración, estados, CDR y reintentos con proveedor configurable (apagado por defecto); falta el XML UBL firmado con el .pfx y el envío directo a SUNAT*
+- [x] 10. Extensión: QR de boleta o factura y facturación SUNAT con certificado digital — *QR implementado; SUNAT: XML UBL 2.1 firmado con el .pfx y envío directo o por PSE (apagado por defecto), sin probar aún contra SUNAT; faltan resumen diario, bajas y notas de crédito*
 
 ## 13. Comandos y estructura
 
@@ -123,7 +123,8 @@ src/shared/        reglas usadas por cliente y servidor: operaciones, permisos, 
 src/server/        db (contexto RLS), auth, platform (SuperAdmin)
   domain/          sync (motor de operaciones), ventas, inventario, traslados, caja, catálogo, importación, consultas
   api/             tabla de rutas y control de acceso (una sola ruta: app/api/[...path])
-  ai/ reports/ sunat/   (ai: asistente de stock con Claude y escaneo de comprobantes con OpenAI)
+  ai/ reports/ sunat/   (ai: asistente de stock con Claude y escaneo de comprobantes con OpenAI;
+                         sunat: certificado, XML UBL, firma, ZIP, SOAP y proveedores de envío)
 src/client/        IndexedDB, sincronización, estado local y componentes
 src/app/           app/ (PWA del negocio, estática) · super/ (SuperAdmin) · login
 src/sw/sw.js       plantilla del service worker (public/sw.js se genera)

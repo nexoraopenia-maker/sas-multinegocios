@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useStore } from '@/client/store';
 import { Empty, Page, useQueryParam } from '@/client/ui/kit';
-import { findItems, stockOf, useItems } from '@/client/ui/products';
+import { findItems, matchItem, stockOf, useItems } from '@/client/ui/products';
 import { ScanButton } from '@/client/ui/Scanner';
 import { availableFilters, filterVariants, isStockFilter, STOCK_FILTERS, type StockFilter } from '@/shared/inventory-filters';
 import { money } from '@/shared/money';
@@ -23,7 +23,16 @@ export default function Inventory() {
   useEffect(() => { if (filterParam && isStockFilter(filterParam)) setFilter(filterParam); }, [filterParam]);
   const applied = filters.includes(filter) ? filter : 'all';
   const matching = useMemo(() => filterVariants(s, branchId, applied, alertSwitches(user.features, s.settings)), [s, branchId, applied, user.features]);
-  const rows = findItems(items, query).filter((i) => (!category || i.product.categoryId === category) && (!matching || matching.has(i.variant.id)));
+  // Un código o SKU exacto muestra solo ese producto; lo demás es búsqueda por palabras.
+  const exact = matchItem(items, query);
+  const found = exact.kind === 'barcode' || exact.kind === 'sku' ? [exact.item] : exact.kind === 'ambiguous' ? exact.items : findItems(items, query);
+  const scan = (code: string) => {
+    setQuery(code);
+    const m = matchItem(items, code);
+    if (m.kind === 'none') return { ok: false, text: `No hay ningún producto con el código o SKU ${code}` };
+    return { ok: true, text: m.kind === 'ambiguous' ? `${m.items.length} coincidencias` : `✓ ${m.item.label}` };
+  };
+  const rows = found.filter((i) => (!category || i.product.categoryId === category) && (!matching || matching.has(i.variant.id)));
 
   return (
     <Page title="Inventario" actions={can('catalog.manage') && (<>
@@ -31,7 +40,7 @@ export default function Inventory() {
     </>)}>
       <div className="row nowrap">
         <input type="search" className="grow" placeholder="Buscar por nombre, SKU, código, talla…" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Buscar" />
-        <ScanButton onCode={setQuery} />
+        <ScanButton onCode={scan} onSearch={setQuery} />
         <select value={category} onChange={(e) => setCategory(e.target.value)} aria-label="Categoría"><option value="">Todas</option>{s.categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
       </div>
       <div className="tabs" role="group" aria-label="Filtros rápidos">

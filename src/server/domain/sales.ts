@@ -11,7 +11,7 @@ import { need, needBranch, needModule, type Ctx } from '../context';
 import { lock } from '../db';
 import { AppError, conflict, notFound } from '../errors';
 import { createSchedule, customerOverdue } from './credit';
-import { queueElectronicDocument } from './fiscal-emit';
+import { onSaleReversed, queueElectronicDocument } from './fiscal-emit';
 import { addMovements, allocateOut, assertLot, getVariants, notice, type MovementInput } from './stock';
 import type { Handler } from './types';
 
@@ -230,6 +230,7 @@ export const voidSale: Handler<'sale.void'> = async (tx, ctx, p, meta) => {
   }
   await tx.receivable.updateMany({ where: { tenantId: ctx.tenantId, saleId: sale.id }, data: { status: 'VOIDED', balance: 0 } });
   await tx.sale.update({ where: { id: sale.id }, data: { status: 'VOIDED', voidReason: p.reason, voidedBy: ctx.userId, voidedAt: meta.time } });
+  await onSaleReversed(tx, ctx, sale, 'void');
   await audit(tx, ctx, 'sale.void', 'Sale', sale.id, { reason: p.reason, total: Number(sale.total) });
   return { saleId: sale.id };
 };
@@ -292,6 +293,7 @@ export const returnSale: Handler<'sale.return'> = async (tx, ctx, p: Payload<'sa
       data: { tenantId: ctx.tenantId, saleId: sale.id, method: p.refundMethod, amount: -total, reference: 'Devolución', cashSessionId, occurredAt: meta.time },
     });
   }
+  await onSaleReversed(tx, ctx, sale, 'return');
   await audit(tx, ctx, 'sale.return', 'Sale', sale.id, { total, reason: p.reason, refundMethod: p.refundMethod });
   return { returnId: p.returnId, total, voucherCode };
 };

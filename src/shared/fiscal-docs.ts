@@ -49,8 +49,24 @@ export function splitIgv(total: number): { taxable: number; igv: number; total: 
   return { taxable, igv: r2(total - taxable), total: r2(total) };
 }
 
+const r10 = (n: number) => Math.round(n * 1e10) / 1e10;
+
+export interface FiscalLine { quantity: number; total: number; taxable: number; igv: number; unitValue: number; unitPrice: number }
+
+/**
+ * Importes por línea y del comprobante. `total` es lo cobrado en la línea (ya con descuento e IGV);
+ * el comprobante suma las líneas para que cabecera y detalle cuadren al céntimo.
+ */
+export function fiscalAmounts(items: { quantity: number; total: number }[]): { lines: FiscalLine[]; taxable: number; igv: number; total: number } {
+  const lines = items.map((i) => {
+    const { taxable, igv, total } = splitIgv(i.total);
+    return { quantity: i.quantity, total, taxable, igv, unitValue: r10(taxable / i.quantity), unitPrice: r10(total / i.quantity) };
+  });
+  return { lines, taxable: r2(lines.reduce((s, l) => s + l.taxable, 0)), igv: r2(lines.reduce((s, l) => s + l.igv, 0)), total: r2(lines.reduce((s, l) => s + l.total, 0)) };
+}
+
 export const formatDocNumber = (series: string, number: number) => `${series}-${String(number).padStart(8, '0')}`;
 
 export const DOC_STATUS_LABELS: Record<string, string> = {
-  QUEUED: 'En cola', SENDING: 'Enviando', ACCEPTED: 'Aceptado', ACCEPTED_OBS: 'Aceptado con observaciones', REJECTED: 'Rechazado', ERROR: 'Error: se reintentará', SENT: 'Enviado',
+  QUEUED: 'En cola', SENDING: 'Enviando', ACCEPTED: 'Aceptado', ACCEPTED_OBS: 'Aceptado con observaciones', REJECTED: 'Rechazado', ERROR: 'Error', VOIDED: 'No enviado (venta anulada)', SENT: 'Enviado',
 };

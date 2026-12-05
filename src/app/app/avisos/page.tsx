@@ -4,7 +4,7 @@ import { useStore } from '@/client/store';
 import { Empty, Notice, Page, useAction, useLoad, when } from '@/client/ui/kit';
 
 type Row = { id: string; branchId: string | null; type: string; message: string; createdAt: string };
-const TYPES: Record<string, string> = { NEGATIVE_STOCK: 'Stock negativo', PRICE_REVIEW: 'Revisar venta', SYNC_REJECTED: 'Operación rechazada', TRANSFER_DIFFERENCE: 'Diferencia en traslado', CASH_REVIEW: 'Revisar caja', AI_LIMIT: 'Límite de IA' };
+const TYPES: Record<string, string> = { NEGATIVE_STOCK: 'Stock negativo', PRICE_REVIEW: 'Revisar venta', SYNC_REJECTED: 'Operación rechazada', TRANSFER_DIFFERENCE: 'Diferencia en traslado', CASH_REVIEW: 'Revisar caja', AI_LIMIT: 'Límite de IA', FISCAL_BLOCKED: 'Comprobante no emitido', FISCAL_REJECTED: 'Rechazado por SUNAT', FISCAL_ERROR: 'Envío a SUNAT', FISCAL_REVERSAL: 'Nota de crédito o baja', CREDIT_LIMIT: 'Cupo de crédito', CREDIT_OVERDUE: 'Cliente con mora' };
 
 export default function Notices() {
   const { view, lastSync, sync } = useStore();

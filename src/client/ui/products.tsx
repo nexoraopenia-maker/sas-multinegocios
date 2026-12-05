@@ -1,9 +1,10 @@
 'use client';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { round3 } from '@/shared/money';
+import { cleanScan, looksLikeBarcode, matchCode } from '@/shared/scan';
 import { variantLabel, type ProductDto, type Snapshot, type VariantDto } from '@/shared/snapshot';
 import { useStore } from '../store';
-import { ScanButton } from './Scanner';
+import { ScanButton, type ScanFeedback } from './Scanner';
 
 export interface Item { variant: VariantDto; product: ProductDto; label: string; search: string }
 
@@ -34,9 +35,12 @@ export function findItems(items: Item[], query: string) {
   return items.filter((i) => words.every((w) => i.search.includes(w)));
 }
 
+/** Coincidencia por código de barras o SKU (sin distinguir espacios ni mayúsculas; UPC-A = EAN-13 con 0). */
+export const matchItem = (items: Item[], code: string) => matchCode(items, code, (i) => i.variant);
+
 export const findByCode = (items: Item[], code: string) => {
-  const c = code.trim().toLowerCase();
-  return items.find((i) => i.variant.barcode.toLowerCase() === c || i.variant.sku.toLowerCase() === c);
+  const m = matchItem(items, code);
+  return m.kind === 'barcode' || m.kind === 'sku' ? m.item : undefined;
 };
 
 /** Búsqueda manual, lector físico (escribe y pulsa Enter) o cámara. */
@@ -48,27 +52,41 @@ export function ProductPicker({ onPick, onlyActive = true, autoFocus = false }: 
   const pool = onlyActive ? items.filter((i) => i.variant.active && i.product.active) : items;
   const results = query.trim() ? findItems(pool, query).slice(0, 12) : [];
 
+  const input = useRef<HTMLInputElement>(null);
   const pick = (item: Item) => { onPick(item); setQuery(''); setMissing(''); };
-  const byCode = (code: string) => {
-    const item = findByCode(pool, code);
-    if (item) pick(item);
-    else { setMissing(`No hay ningún producto con el código ${code}`); setQuery(''); }
+  const byCode = (raw: string): ScanFeedback => {
+    const code = cleanScan(raw);
+    const match = matchItem(pool, code);
+    if (match.kind === 'barcode' || match.kind === 'sku') { pick(match.item); return { ok: true, text: `✓ ${match.item.label}` }; }
+    if (match.kind === 'ambiguous') {
+      setQuery(code); setMissing('');
+      return { ok: false, text: `Hay ${match.items.length} productos con ${code}: elígelo en la búsqueda.` };
+    }
+    const inactive = onlyActive && findByCode(items, code);
+    const text = inactive ? `${inactive.label} está inactivo.` : `No hay ningún producto con el código o SKU ${code}`;
+    setMissing(text); setQuery('');
+    return { ok: false, text };
   };
+  const search = (code: string) => { setQuery(code); setMissing(''); setTimeout(() => input.current?.focus(), 0); };
 
   return (
     <div className="picker no-print">
       <div className="row nowrap">
         <input
-          type="search" className="grow" placeholder="Buscar o escanear producto…" value={query} autoFocus={autoFocus} aria-label="Buscar producto"
+          ref={input} type="search" className="grow" placeholder="Buscar o escanear producto…" value={query} autoFocus={autoFocus} aria-label="Buscar producto"
           onChange={(e) => { setQuery(e.target.value); setMissing(''); }}
           onKeyDown={(e) => {
             if (e.key !== 'Enter') return;
             e.preventDefault();
-            const exact = findByCode(pool, query);
-            if (exact) pick(exact); else if (results.length === 1) pick(results[0]); else if (!results.length && query.trim()) byCode(query.trim());
+            if (!cleanScan(query)) return;
+            const match = matchItem(pool, query);
+            if (match.kind === 'barcode' || match.kind === 'sku') pick(match.item);
+            // Un código de barras que no existe no debe seleccionar otro que solo lo contiene.
+            else if (results.length === 1 && !looksLikeBarcode(query)) pick(results[0]);
+            else if (!results.length || (match.kind === 'none' && looksLikeBarcode(query))) byCode(query);
           }}
         />
-        <ScanButton onCode={byCode} keepOpen />
+        <ScanButton onCode={byCode} onSearch={search} keepOpen />
       </div>
       {missing && <p className="msg error">{missing}</p>}
       {results.length > 0 && view && (

@@ -42,8 +42,13 @@ export default function StockIn() {
   const patch = (i: number, p: Partial<Line>) => setLines(lines.map((l, j) => (j === i ? { ...l, ...p } : l)));
   const readQr = (text: string) => {
     const parsed = parseSunatQr(text);
-    if (!parsed) return setMessage({ kind: 'error', text: 'Ese código no es el QR de una boleta o factura electrónica.' });
+    if (!parsed) {
+      const error = 'Ese código no es el QR de una boleta o factura electrónica.';
+      setMessage({ kind: 'error', text: error });
+      return { ok: false, text: error };
+    }
     setDoc(parsed); setQrText(''); setMessage({ kind: 'info', text: 'Comprobante leído. El QR no incluye el detalle: agrega los productos recibidos.' });
+    return { ok: true, text: 'Comprobante leído' };
   };
   const total = round2(lines.reduce((s, l) => s + n(l.quantity) * n(l.unitCost), 0));
 
@@ -71,7 +76,7 @@ export default function StockIn() {
         <h2>Comprobante del proveedor (opcional)</h2>
         <div className="row nowrap">
           <input className="grow" placeholder="Escanea el QR o pega su contenido" value={qrText} aria-label="Contenido del QR" onChange={(e) => setQrText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); readQr(qrText); } }} />
-          <ScanButton label="Escanear QR" onCode={readQr} />
+          <ScanButton label="Escanear QR" manualLabel="Texto del QR" onCode={readQr} />
         </div>
         {doc && <p className="msg ok">{DOC_TYPES[doc.docType] ?? doc.docType} {doc.series}-{doc.number} · RUC {doc.supplierRuc} · Total {money(doc.total)} · IGV {money(doc.igv)} {doc.issueDate} <button className="btn ghost" onClick={() => setDoc(null)}>Quitar</button></p>}
       </div>

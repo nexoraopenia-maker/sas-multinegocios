@@ -14,7 +14,7 @@ import { importProducts, importTemplate } from '../domain/import';
 import { checkPurchase, purchaseFile } from '../domain/purchases';
 import * as q from '../domain/queries';
 import { processOperation, registerDevice, type OpResult } from '../domain/sync';
-import { dispatchPending, listDocuments, sendDocument } from '../domain/fiscal-emit';
+import { dispatchPending, documentFile, listDocuments, sendDocument } from '../domain/fiscal-emit';
 import { importOrderInput, listOrders, moveInput, moveOrder, saveOrder } from '../domain/imports';
 import { creditLimitInput, financeSummary, importsStatus, setCreditLimit } from '../domain/credit';
 import { dashboard } from '../reports/dashboard';
@@ -134,7 +134,10 @@ export const routes: Route[] = [
   { method: 'GET', path: 'sunat', handler: async ({ ctx }) => admin.getSunat(ctx) },
   { method: 'POST', path: 'sunat', handler: async ({ req, ctx }) => admin.saveSunat(ctx, await body(req, admin.sunatInput)) },
 
+  { method: 'POST', path: 'sunat/certificate/inspect', handler: async ({ req, ctx }) => admin.inspectCertificate(ctx, await body(req, admin.inspectCertificateInput)) },
   { method: 'GET', path: 'sunat/documents', handler: async ({ ctx }) => listDocuments(ctx) },
+  { method: 'GET', path: 'sunat/documents/:id/xml', handler: async ({ ctx, params }) => { const f = await documentFile(ctx, params.id, 'xml'); return file(f.data, f.type, f.name); } },
+  { method: 'GET', path: 'sunat/documents/:id/cdr', handler: async ({ ctx, params }) => { const f = await documentFile(ctx, params.id, 'cdr'); return file(f.data, f.type, f.name); } },
   { method: 'POST', path: 'sunat/documents/:id/send', handler: async ({ ctx, params }) => sendDocument(ctx, params.id) },
   { method: 'POST', path: 'sunat/dispatch', handler: async ({ ctx }) => dispatchPending(ctx) },
 

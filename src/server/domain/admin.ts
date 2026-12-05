@@ -9,8 +9,9 @@ import { readSettings } from './queries';
 import { fiscalStatus } from '@/shared/fiscal';
 import { isValidRuc, SERIES_PATTERN } from '@/shared/fiscal-docs';
 import { todayISO } from '@/shared/stock';
-import { assertCertificate } from '../sunat/certificate';
-import { encryptSecret } from '../sunat/crypto';
+import { assertUsableCertificate, loadCertificate, publicInfo } from '../sunat/certificate';
+import { decryptSecret, encryptSecret } from '../sunat/crypto';
+import { chooseProvider } from '../sunat/provider';
 import { loadFiscalFacts } from './fiscal';
 
 export const settingsInput = z.object({
@@ -139,14 +140,44 @@ export async function saveUser(ctx: Ctx, input: z.infer<typeof userInput>) {
   });
 }
 
+const certificateFile = z.string().min(100).max(200_000);
+const ruc = z.string().regex(/^\d{11}$/, 'RUC de 11 dígitos').refine(isValidRuc, 'El RUC no es válido (dígito verificador)');
+
 export const sunatInput = z.object({
-  ruc: z.string().regex(/^\d{11}$/, 'RUC de 11 dígitos').refine(isValidRuc, 'El RUC no es válido (dígito verificador)'), solUser: z.string().min(1).max(30), solPassword: z.string().min(1).max(60),
-  certificateBase64: z.string().min(100).max(200_000), certificatePassword: z.string().max(100),
-  /** Último día de vigencia del certificado (AAAA-MM-DD). */
-  certificateExpiresAt: z.string().date('Indica la fecha de vencimiento del certificado'), environment: z.enum(['BETA', 'PRODUCCION']),
+  ruc, solUser: z.string().trim().min(1).max(30),
+  /** Vacíos al editar: se conserva lo guardado. La primera vez son obligatorios. */
+  solPassword: z.string().max(60).optional(),
+  certificateBase64: certificateFile.optional(),
+  certificatePassword: z.string().max(100).optional(),
+  /** Opcional: la vigencia se lee del certificado; si se indica una fecha anterior, se usa esa. */
+  certificateExpiresAt: z.string().date('Fecha de vencimiento no válida').optional(),
+  environment: z.enum(['BETA', 'PRODUCCION']),
   boletaSeries: z.string().trim().toUpperCase().regex(SERIES_PATTERN.BOLETA, 'La serie de boletas empieza con B y tiene 4 caracteres (p. ej. B001)').optional(),
   facturaSeries: z.string().trim().toUpperCase().regex(SERIES_PATTERN.FACTURA, 'La serie de facturas empieza con F y tiene 4 caracteres (p. ej. F001)').optional(),
+  legalName: z.string().trim().max(150).optional(),
+  address: z.string().trim().max(200).optional(),
+  ubigeo: z.string().trim().regex(/^(\d{6})?$/, 'El ubigeo tiene 6 dígitos').optional(),
 });
+
+export const inspectCertificateInput = z.object({ certificateBase64: certificateFile, certificatePassword: z.string().max(100), ruc: z.string().max(11).default('') });
+
+/** Abre el certificado sin guardar nada: titular, RUC, vigencia y avisos para decidir antes de configurar. */
+export async function inspectCertificate(ctx: Ctx, input: z.infer<typeof inspectCertificateInput>) {
+  need(ctx, 'settings.manage');
+  needFeature(ctx, 'sunat');
+  const certificate = loadCertificate(input.certificateBase64, input.certificatePassword);
+  const warnings = assertUsableCertificate(certificate, isValidRuc(input.ruc) ? input.ruc : certificate.ruc ?? '');
+  return { certificate: publicInfo(certificate), warnings };
+}
+
+/** Datos del certificado guardado (nunca la clave ni el archivo). */
+function storedCertificate(c: { certificateEnc: string; certPasswordEnc: string }) {
+  try {
+    return { certificate: loadCertificate(decryptSecret(c.certificateEnc), decryptSecret(c.certPasswordEnc)), error: '' };
+  } catch (e) {
+    return { certificate: null, error: e instanceof AppError ? e.message : 'No se pudo abrir el certificado guardado: vuelve a cargarlo.' };
+  }
+}
 
 export async function getSunat(ctx: Ctx) {
   need(ctx, 'settings.manage');
@@ -154,22 +185,60 @@ export async function getSunat(ctx: Ctx) {
   return withTenant(ctx.tenantId, async (tx) => {
     const c = await tx.sunatConfig.findUnique({ where: { tenantId: ctx.tenantId } });
     const queued = await tx.electronicDocument.count({ where: { tenantId: ctx.tenantId, status: { in: ['QUEUED', 'ERROR'] } } });
-    return { configured: !!c, ruc: c?.ruc ?? '', solUser: c?.solUser ?? '', environment: c?.environment ?? 'BETA', boletaSeries: c?.boletaSeries ?? 'B001', facturaSeries: c?.facturaSeries ?? 'F001', queued, certificateExpiresAt: c?.certificateExpiresAt?.toISOString().slice(0, 10) ?? '', fiscal: fiscalStatus(await loadFiscalFacts(tx, ctx)) };
+    const settings = await tx.tenantSettings.findUniqueOrThrow({ where: { tenantId: ctx.tenantId } });
+    const stored = c ? storedCertificate(c) : null;
+    const choice = chooseProvider();
+    const environment = c?.environment === 'PRODUCCION' ? 'PRODUCCION' : 'BETA';
+    return {
+      configured: !!c, ruc: c?.ruc ?? '', solUser: c?.solUser ?? '', environment, boletaSeries: c?.boletaSeries ?? 'B001', facturaSeries: c?.facturaSeries ?? 'F001',
+      legalName: c?.legalName ?? '', defaultLegalName: settings.legalName, address: c?.address ?? '', ubigeo: c?.ubigeo ?? '', queued,
+      certificateExpiresAt: c?.certificateExpiresAt?.toISOString().slice(0, 10) ?? '',
+      certificate: stored?.certificate ? publicInfo(stored.certificate) : null, certificateError: stored?.error ?? '',
+      delivery: choice.provider
+        ? { mode: choice.provider.mode, note: choice.provider.blocked?.(environment) ?? '' }
+        : { mode: 'off' as const, note: choice.reason },
+      fiscal: fiscalStatus(await loadFiscalFacts(tx, ctx)),
+    };
   });
 }
 
 export async function saveSunat(ctx: Ctx, input: z.infer<typeof sunatInput>) {
   need(ctx, 'settings.manage');
   needFeature(ctx, 'sunat');
-  if (input.certificateExpiresAt < todayISO()) throw new AppError('El certificado ya venció: carga uno vigente.', 400, 'BAD_CERTIFICATE');
-  assertCertificate(input.certificateBase64, input.certificatePassword);
+  if (input.certificateExpiresAt && input.certificateExpiresAt < todayISO()) throw new AppError('El certificado ya venció: carga uno vigente.', 400, 'BAD_CERTIFICATE');
+  const current = await withTenant(ctx.tenantId, (tx) => tx.sunatConfig.findUnique({ where: { tenantId: ctx.tenantId } }));
+  if (!current && !input.certificateBase64) throw new AppError('Carga el certificado digital (.pfx) y su contraseña.');
+  if (!current && !input.solPassword) throw new AppError('Indica la clave SOL del usuario secundario.');
+
+  let warnings: string[] = [];
+  let secrets: { certificateEnc: string; certPasswordEnc: string; certificateExpiresAt: Date } | null = null;
+  if (input.certificateBase64) {
+    const certificate = loadCertificate(input.certificateBase64, input.certificatePassword ?? '');
+    warnings = assertUsableCertificate(certificate, input.ruc);
+    const declared = input.certificateExpiresAt;
+    const expiresAt = declared && declared < certificate.expiresAt ? declared : certificate.expiresAt;
+    secrets = { certificateEnc: encryptSecret(input.certificateBase64), certPasswordEnc: encryptSecret(input.certificatePassword ?? ''), certificateExpiresAt: new Date(`${expiresAt}T00:00:00Z`) };
+  } else if (current!.ruc !== input.ruc) {
+    // Cambiar de RUC sin cargar otro certificado: el guardado debe corresponder.
+    const stored = storedCertificate(current!);
+    if (!stored.certificate) throw new AppError(stored.error, 400, 'BAD_CERTIFICATE');
+    warnings = assertUsableCertificate(stored.certificate, input.ruc);
+  }
+
   const data = {
-    ruc: input.ruc, solUser: input.solUser, environment: input.environment, boletaSeries: input.boletaSeries ?? 'B001', facturaSeries: input.facturaSeries ?? 'F001', certificateExpiresAt: new Date(`${input.certificateExpiresAt}T00:00:00Z`),
-    solPasswordEnc: encryptSecret(input.solPassword), certificateEnc: encryptSecret(input.certificateBase64), certPasswordEnc: encryptSecret(input.certificatePassword),
+    ruc: input.ruc, solUser: input.solUser, environment: input.environment,
+    boletaSeries: input.boletaSeries ?? current?.boletaSeries ?? 'B001', facturaSeries: input.facturaSeries ?? current?.facturaSeries ?? 'F001',
+    legalName: input.legalName ?? current?.legalName ?? '', address: input.address ?? current?.address ?? '', ubigeo: input.ubigeo ?? current?.ubigeo ?? '',
+    ...(input.solPassword ? { solPasswordEnc: encryptSecret(input.solPassword) } : {}),
+    ...(secrets ?? {}),
   };
   await withTenant(ctx.tenantId, async (tx) => {
-    await tx.sunatConfig.upsert({ where: { tenantId: ctx.tenantId }, create: { ...data, tenantId: ctx.tenantId }, update: data });
-    await audit(tx, ctx, 'sunat.configure', 'SunatConfig', ctx.tenantId, { ruc: input.ruc, environment: input.environment, certificateExpiresAt: input.certificateExpiresAt });
+    if (current) await tx.sunatConfig.update({ where: { tenantId: ctx.tenantId }, data });
+    else await tx.sunatConfig.create({ data: { ...data, solPasswordEnc: data.solPasswordEnc!, ...secrets!, tenantId: ctx.tenantId } });
+    await audit(tx, ctx, 'sunat.configure', 'SunatConfig', ctx.tenantId, {
+      ruc: input.ruc, environment: input.environment, certificateReplaced: !!secrets, solPasswordReplaced: !!input.solPassword,
+      certificateExpiresAt: (secrets?.certificateExpiresAt ?? current?.certificateExpiresAt)?.toISOString().slice(0, 10) ?? null,
+    });
   });
-  return { ok: true };
+  return { ok: true, warnings };
 }

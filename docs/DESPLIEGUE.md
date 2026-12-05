@@ -44,7 +44,7 @@ Para el escaneo, además: activa *Agente de IA* en la cuenta y agrega en SuperAd
 
 ## 4. Actualizaciones
 
-> Esta versión añade las migraciones `20261128000000_purchase_scan`, `20261201000000_sunat_certificate_expiry` `20261202000000_food_importer` (roles, precio por mayor y cuentas por cobrar) y `20261203000000_credit_limit_wholesale_history` (cupo de crédito, cuotas e historial del precio por mayor) y `20261204000000_installments_restock` (cuotas con estado, modo de mora y registro de reposición) y `20261205000000_fiscal_pipeline_imports` (numeración y estados de comprobantes electrónicos, series y órdenes de importación). Aplícalas **antes** de desplegar el código.
+> Esta versión añade las migraciones `20261128000000_purchase_scan`, `20261201000000_sunat_certificate_expiry` `20261202000000_food_importer` (roles, precio por mayor y cuentas por cobrar) y `20261203000000_credit_limit_wholesale_history` (cupo de crédito, cuotas e historial del precio por mayor) y `20261204000000_installments_restock` (cuotas con estado, modo de mora y registro de reposición) `20261205000000_fiscal_pipeline_imports` (numeración y estados de comprobantes electrónicos, series y órdenes de importación) y `20261206000000_sunat_direct_signing` (datos del emisor, XML firmado y constancia CDR). Aplícalas **antes** de desplegar el código.
 
 1. Aplica primero las migraciones nuevas: `npm run db:migrate` (con `DIRECT_URL` de producción).
 2. Despliega. Los dispositivos descargan la versión nueva al recargar con conexión.
@@ -75,4 +75,12 @@ Define `TEST_DATABASE_URL` y `TEST_DIRECT_URL` apuntando a una base cuyo nombre 
 
 
 ## Envío de comprobantes electrónicos
-Por defecto (`SUNAT_MODE=off`) nada se envía: las boletas y facturas quedan en cola. Para enviar a un PSE/OSE configura en Vercel `SUNAT_MODE=http`, `SUNAT_HTTP_URL` (HTTPS) y `SUNAT_HTTP_TOKEN` y adapta el contrato descrito en `DECISIONES.md` al proveedor. `SUNAT_MODE=simulation` sirve solo para pruebas y no tiene valor tributario (en producción exige `SUNAT_ALLOW_SIMULATION=true`). El despacho es manual (`/app/comprobantes`).
+Por defecto (`SUNAT_MODE=off`) nada se envía: las boletas y facturas quedan en cola. El certificado `.pfx`, su contraseña y la clave SOL de cada negocio se cargan en **Configuración → SUNAT** (no van en variables de entorno); se guardan cifrados con `DATA_ENCRYPTION_KEY`, que no debe cambiarse ni perderse.
+
+**Envío directo a SUNAT:**
+1. En Vercel define `SUNAT_MODE=sunat`.
+2. El negocio configura RUC, razón social, usuario SOL secundario y certificado, con entorno **Beta** y series de prueba. En Beta SUNAT usa el usuario `MODDATOS` y la clave `MODDATOS`.
+3. Emite una boleta y una factura de prueba y envíalas desde *Comprobantes SUNAT*. Revisa el CDR y las observaciones. Si SUNAT rechaza la firma, prueba `SUNAT_SIGNATURE_ALGORITHM=sha256`.
+4. Para Producción: registra el certificado en SOL, crea el usuario SOL secundario con el perfil de envío, cambia a series definitivas y entorno Producción, y define `SUNAT_ALLOW_PRODUCTION=true`.
+
+**Por un PSE/OSE:** `SUNAT_MODE=http`, `SUNAT_HTTP_URL` (HTTPS) y `SUNAT_HTTP_TOKEN`; adapta el contrato descrito en `DECISIONES.md`. `SUNAT_MODE=simulation` sirve solo para pruebas y no tiene valor tributario (en producción exige `SUNAT_ALLOW_SIMULATION=true`). El despacho es manual (`/app/comprobantes`).

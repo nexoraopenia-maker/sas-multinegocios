@@ -111,6 +111,7 @@ export default function Pos() {
     const buyer = (s.customers.find((c) => c.id === customer.id)?.docNumber ?? customer.docNumber).trim();
     if (fiscalDoc && !fiscal.ready) throw new Error(`${fiscal.message} Elige comprobante interno.`);
     if (fiscalDoc === 'FACTURA' && !/^\d{11}$/.test(buyer)) throw new Error('La factura requiere el RUC del cliente (11 dígitos): ábrelo en «Cliente».');
+    if (fiscalDoc === 'FACTURA' && onCredit && (!dueDate || dueDate <= todayISO())) throw new Error('La factura al crédito necesita un vencimiento posterior a hoy.');
     if (change > cashPaid) throw new Error('Solo el efectivo puede exceder el total (vuelto).');
     for (const p of payments.filter((x) => x.method === 'VOUCHER')) {
       if (!online) throw new Error('Los vales solo se pueden usar con conexión.');
