@@ -20,7 +20,7 @@ export interface InvoiceDocument {
   /** Estable entre reintentos: el proveedor debe devolver el mismo resultado para la misma clave. */
   idempotencyKey: string;
   environment: 'BETA' | 'PRODUCCION';
-  issuer: { ruc: string; legalName: string; address: string; ubigeo: string };
+  issuer: { ruc: string; legalName: string; address: string; ubigeo: string; email: string };
   type: '01' | '03';
   series: string;
   number: number;

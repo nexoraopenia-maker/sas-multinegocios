@@ -179,7 +179,7 @@ describe('kárdex, inventario, caja y traslados', () => {
   });
 
   it('SUNAT es un adicional: apagado por defecto y los secretos se guardan cifrados', async () => {
-    const input = { ruc: '20123456789', solUser: 'USUARIO', solPassword: 'secreto-sol', certificateBase64: TEST_CERTIFICATE, certificatePassword: TEST_CERTIFICATE_PASSWORD, certificateExpiresAt: addDays(todayISO(), 365), environment: 'BETA' as const };
+    const input = { ruc: '20100070970', solUser: 'USUARIO', solPassword: 'secreto-sol', certificateBase64: TEST_CERTIFICATE, certificatePassword: TEST_CERTIFICATE_PASSWORD, certificateExpiresAt: addDays(todayISO(), 365), environment: 'BETA' as const };
     await expect(saveSunat(b.admin, input)).rejects.toThrow('no está habilitada');
     await updateFeatures(b.root, b.tenantId, parseFeatures({ sunat: true }));
     const ctx = (await authenticate(b.adminAuth.token)).ctx!;

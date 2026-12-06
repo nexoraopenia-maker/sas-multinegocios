@@ -77,7 +77,7 @@ export function buildInvoiceXml(doc: InvoiceDocument): string {
     `<cac:PartyName><cbc:Name>${xmlText(issuer.legalName)}</cbc:Name></cac:PartyName></cac:SignatoryParty>`,
     '<cac:DigitalSignatureAttachment><cac:ExternalReference><cbc:URI>#SignatureSP</cbc:URI></cac:ExternalReference></cac:DigitalSignatureAttachment></cac:Signature>',
     `<cac:AccountingSupplierParty><cac:Party><cac:PartyIdentification><cbc:ID schemeID="6">${issuer.ruc}</cbc:ID></cac:PartyIdentification>`,
-    `<cac:PartyLegalEntity><cbc:RegistrationName>${xmlText(issuer.legalName)}</cbc:RegistrationName>${address}</cac:PartyLegalEntity></cac:Party></cac:AccountingSupplierParty>`,
+    `<cac:PartyLegalEntity><cbc:RegistrationName>${xmlText(issuer.legalName)}</cbc:RegistrationName>${address}</cac:PartyLegalEntity>${issuer.email ? `<cac:Contact><cbc:ElectronicMail>${xmlText(issuer.email)}</cbc:ElectronicMail></cac:Contact>` : ''}</cac:Party></cac:AccountingSupplierParty>`,
     `<cac:AccountingCustomerParty><cac:Party><cac:PartyIdentification><cbc:ID schemeID="${buyerType}">${xmlText(buyerNumber)}</cbc:ID></cac:PartyIdentification>`,
     `<cac:PartyLegalEntity><cbc:RegistrationName>${xmlText(buyer.name)}</cbc:RegistrationName></cac:PartyLegalEntity></cac:Party></cac:AccountingCustomerParty>`,
     payment,

@@ -7,7 +7,7 @@ import { Field, Notice, useAction, useLoad } from './kit';
 interface CertificateDto { holder: string; issuer: string; serial: string; ruc: string | null; validFrom: string; expiresAt: string }
 interface SunatDto {
   configured: boolean; ruc: string; solUser: string; environment: 'BETA' | 'PRODUCCION'; boletaSeries: string; facturaSeries: string;
-  legalName: string; defaultLegalName: string; address: string; ubigeo: string; queued: number;
+  legalName: string; defaultLegalName: string; address: string; ubigeo: string; contactEmail: string; suggestedEmail: string; queued: number;
   certificate: CertificateDto | null; certificateError: string; delivery: { mode: 'off' | 'simulation' | 'sunat' | 'http'; note: string }; fiscal: FiscalStatus;
 }
 const DELIVERY: Record<SunatDto['delivery']['mode'], string> = {
@@ -16,7 +16,7 @@ const DELIVERY: Record<SunatDto['delivery']['mode'], string> = {
   sunat: 'Envío directo a SUNAT con tu certificado.',
   http: 'Envío a través de un proveedor (PSE/OSE).',
 };
-const EMPTY = { ruc: '', legalName: '', address: '', ubigeo: '', solUser: '', solPassword: '', certificateBase64: '', certificatePassword: '', environment: 'BETA', boletaSeries: 'B001', facturaSeries: 'F001' };
+const EMPTY = { ruc: '', legalName: '', address: '', ubigeo: '', contactEmail: '', solUser: '', solPassword: '', certificateBase64: '', certificatePassword: '', environment: 'BETA', boletaSeries: 'B001', facturaSeries: 'F001' };
 
 function CertificateCard({ title, c }: { title: string; c: CertificateDto }) {
   return (
@@ -37,8 +37,10 @@ export function SunatSettings() {
   const { busy, message, run } = useAction();
 
   useEffect(() => {
-    if (!data?.configured) return;
-    setF((old) => ({ ...old, ruc: data.ruc, legalName: data.legalName, address: data.address, ubigeo: data.ubigeo, solUser: data.solUser, environment: data.environment, boletaSeries: data.boletaSeries, facturaSeries: data.facturaSeries }));
+    if (!data) return;
+    // Sin correo fiscal guardado se sugiere el de quien administra la cuenta; no se guarda hasta que se confirme.
+    if (!data.configured) return setF((old) => ({ ...old, contactEmail: old.contactEmail || data.suggestedEmail }));
+    setF((old) => ({ ...old, ruc: data.ruc, legalName: data.legalName, contactEmail: data.contactEmail || data.suggestedEmail, address: data.address, ubigeo: data.ubigeo, solUser: data.solUser, environment: data.environment, boletaSeries: data.boletaSeries, facturaSeries: data.facturaSeries }));
   }, [data]);
 
   const set = (patch: Partial<typeof EMPTY>) => setF((old) => ({ ...old, ...patch }));
@@ -73,7 +75,8 @@ export function SunatSettings() {
 
       <h3>Emisor</h3>
       <Field label="RUC"><input required inputMode="numeric" pattern="\d{11}" value={f.ruc} onChange={(e) => set({ ruc: e.target.value })} /></Field>
-      <Field label="Razón social" hint="Tal como figura en la ficha RUC"><input value={f.legalName} placeholder={data?.defaultLegalName} onChange={(e) => set({ legalName: e.target.value })} /></Field>
+      <Field label="Razón social" hint="Tal como figura en la ficha RUC. Vacía: se usa el nombre del negocio"><input required={!data?.defaultLegalName} value={f.legalName} placeholder={data?.defaultLegalName} onChange={(e) => set({ legalName: e.target.value })} /></Field>
+      <Field label="Correo de contacto fiscal" hint={data?.contactEmail ? 'Va en el XML del emisor' : 'Sugerido: el tuyo. Se guarda al pulsar Guardar'}><input type="email" autoComplete="off" value={f.contactEmail} onChange={(e) => set({ contactEmail: e.target.value })} /></Field>
       <Field label="Domicilio fiscal"><input value={f.address} onChange={(e) => set({ address: e.target.value })} /></Field>
       <Field label="Ubigeo" hint="6 dígitos (opcional)"><input inputMode="numeric" pattern="\d{6}" value={f.ubigeo} onChange={(e) => set({ ubigeo: e.target.value })} /></Field>
 

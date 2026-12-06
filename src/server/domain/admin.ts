@@ -157,6 +157,8 @@ export const sunatInput = z.object({
   legalName: z.string().trim().max(150).optional(),
   address: z.string().trim().max(200).optional(),
   ubigeo: z.string().trim().regex(/^(\d{6})?$/, 'El ubigeo tiene 6 dígitos').optional(),
+  /** Correo de contacto fiscal; vacío conserva el guardado. */
+  contactEmail: z.union([z.literal(''), z.string().trim().toLowerCase().email('El correo de contacto no es válido').max(120)]).optional(),
 });
 
 export const inspectCertificateInput = z.object({ certificateBase64: certificateFile, certificatePassword: z.string().max(100), ruc: z.string().max(11).default('') });
@@ -192,6 +194,8 @@ export async function getSunat(ctx: Ctx) {
     return {
       configured: !!c, ruc: c?.ruc ?? '', solUser: c?.solUser ?? '', environment, boletaSeries: c?.boletaSeries ?? 'B001', facturaSeries: c?.facturaSeries ?? 'F001',
       legalName: c?.legalName ?? '', defaultLegalName: settings.legalName, address: c?.address ?? '', ubigeo: c?.ubigeo ?? '', queued,
+      // Si aún no hay correo fiscal, se sugiere el de quien administra la cuenta (no se guarda hasta confirmar).
+      contactEmail: c?.contactEmail ?? '', suggestedEmail: ctx.email,
       certificateExpiresAt: c?.certificateExpiresAt?.toISOString().slice(0, 10) ?? '',
       certificate: stored?.certificate ? publicInfo(stored.certificate) : null, certificateError: stored?.error ?? '',
       delivery: choice.provider
@@ -207,6 +211,9 @@ export async function saveSunat(ctx: Ctx, input: z.infer<typeof sunatInput>) {
   needFeature(ctx, 'sunat');
   if (input.certificateExpiresAt && input.certificateExpiresAt < todayISO()) throw new AppError('El certificado ya venció: carga uno vigente.', 400, 'BAD_CERTIFICATE');
   const current = await withTenant(ctx.tenantId, (tx) => tx.sunatConfig.findUnique({ where: { tenantId: ctx.tenantId } }));
+  // Datos básicos del emisor, también cuando la llamada no pasa por la API (el RUC lleva dígito verificador).
+  if (!isValidRuc(input.ruc)) throw new AppError('El RUC no es válido (11 dígitos con dígito verificador).', 400, 'BAD_RUC');
+  if (input.contactEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.contactEmail)) throw new AppError('El correo de contacto no es válido.', 400, 'BAD_EMAIL');
   if (!current && !input.certificateBase64) throw new AppError('Carga el certificado digital (.pfx) y su contraseña.');
   if (!current && !input.solPassword) throw new AppError('Indica la clave SOL del usuario secundario.');
 
@@ -225,10 +232,14 @@ export async function saveSunat(ctx: Ctx, input: z.infer<typeof sunatInput>) {
     warnings = assertUsableCertificate(stored.certificate, input.ruc);
   }
 
+  // La razón social es obligatoria: la propia, o la del negocio si no se indica otra.
+  const settings = await withTenant(ctx.tenantId, (tx) => tx.tenantSettings.findUniqueOrThrow({ where: { tenantId: ctx.tenantId }, select: { legalName: true } }));
+  if (!(input.legalName ?? current?.legalName ?? '').trim() && !settings.legalName.trim()) throw new AppError('Indica la razón social del emisor, tal como figura en la ficha RUC.', 400, 'BAD_LEGAL_NAME');
+
   const data = {
     ruc: input.ruc, solUser: input.solUser, environment: input.environment,
     boletaSeries: input.boletaSeries ?? current?.boletaSeries ?? 'B001', facturaSeries: input.facturaSeries ?? current?.facturaSeries ?? 'F001',
-    legalName: input.legalName ?? current?.legalName ?? '', address: input.address ?? current?.address ?? '', ubigeo: input.ubigeo ?? current?.ubigeo ?? '',
+    contactEmail: input.contactEmail === undefined ? current?.contactEmail ?? '' : input.contactEmail.trim().toLowerCase(), legalName: input.legalName ?? current?.legalName ?? '', address: input.address ?? current?.address ?? '', ubigeo: input.ubigeo ?? current?.ubigeo ?? '',
     ...(input.solPassword ? { solPasswordEnc: encryptSecret(input.solPassword) } : {}),
     ...(secrets ?? {}),
   };

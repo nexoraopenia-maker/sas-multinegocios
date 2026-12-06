@@ -5,7 +5,7 @@ import { AppError } from '../errors';
 
 /** Lee si el negocio puede emitir comprobantes electrónicos. Nunca devuelve secretos. */
 export async function loadFiscalFacts(tx: Tx, ctx: Ctx): Promise<FiscalFacts> {
-  const config = await tx.sunatConfig.findUnique({ where: { tenantId: ctx.tenantId } });
+  const config = await tx.sunatConfig.findUnique({ where: { tenantId: ctx.tenantId }, select: { certificateEnc: true, certificateExpiresAt: true } });
   return {
     enabled: ctx.features.sunat, configured: !!config, certificate: !!config?.certificateEnc,
     expiresAt: config?.certificateExpiresAt ? config.certificateExpiresAt.toISOString().slice(0, 10) : null,

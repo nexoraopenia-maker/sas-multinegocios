@@ -647,6 +647,8 @@ model SunatConfig {
   legalName       String   @default("")
   address         String   @default("")
   ubigeo          String   @default("")
+  /// Correo de contacto fiscal del emisor (va en el XML y para avisos).
+  contactEmail    String   @default("")
   updatedAt       DateTime @updatedAt
 }
 

@@ -24,7 +24,7 @@ export default async function Account({ params }: { params: Promise<{ id: string
           <h2>Funciones y límites</h2>
           <ActionForm action={featuresAction} submit="Guardar cambios">
             {hidden}
-            {(['alertExpiry', 'alertLowStock', 'multiBranch', 'aiAgent', 'sunat'] as const).map((k) => <label key={k} className="check"><input type="checkbox" name={k} defaultChecked={a.features[k]} /> {FEATURE_LABELS[k]}{k === 'sunat' && ' (emisión aún no implementada)'}</label>)}
+            {(['alertExpiry', 'alertLowStock', 'multiBranch', 'aiAgent', 'sunat'] as const).map((k) => <label key={k} className="check"><input type="checkbox" name={k} defaultChecked={a.features[k]} /> {FEATURE_LABELS[k]}{k === 'sunat' && ' (el negocio configura su certificado en Configuración → SUNAT)'}</label>)}
             <fieldset className="stack">
               <legend>Módulos del negocio (solo tú los habilitas)</legend>
               {MODULE_KEYS.map((k) => (

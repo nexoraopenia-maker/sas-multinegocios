@@ -44,7 +44,7 @@ Para el escaneo, además: activa *Agente de IA* en la cuenta y agrega en SuperAd
 
 ## 4. Actualizaciones
 
-> Esta versión añade las migraciones `20261128000000_purchase_scan`, `20261201000000_sunat_certificate_expiry` `20261202000000_food_importer` (roles, precio por mayor y cuentas por cobrar) y `20261203000000_credit_limit_wholesale_history` (cupo de crédito, cuotas e historial del precio por mayor) y `20261204000000_installments_restock` (cuotas con estado, modo de mora y registro de reposición) `20261205000000_fiscal_pipeline_imports` (numeración y estados de comprobantes electrónicos, series y órdenes de importación) y `20261206000000_sunat_direct_signing` (datos del emisor, XML firmado y constancia CDR). Aplícalas **antes** de desplegar el código.
+> Esta versión añade las migraciones `20261128000000_purchase_scan`, `20261201000000_sunat_certificate_expiry` `20261202000000_food_importer` (roles, precio por mayor y cuentas por cobrar) y `20261203000000_credit_limit_wholesale_history` (cupo de crédito, cuotas e historial del precio por mayor) y `20261204000000_installments_restock` (cuotas con estado, modo de mora y registro de reposición) `20261205000000_fiscal_pipeline_imports` (numeración y estados de comprobantes electrónicos, series y órdenes de importación) `20261206000000_sunat_direct_signing` (datos del emisor, XML firmado y constancia CDR) y `20261207000000_sunat_contact_email` (correo fiscal del emisor). Aplícalas **antes** de desplegar el código.
 
 1. Aplica primero las migraciones nuevas: `npm run db:migrate` (con `DIRECT_URL` de producción).
 2. Despliega. Los dispositivos descargan la versión nueva al recargar con conexión.
@@ -84,3 +84,15 @@ Por defecto (`SUNAT_MODE=off`) nada se envía: las boletas y facturas quedan en 
 4. Para Producción: registra el certificado en SOL, crea el usuario SOL secundario con el perfil de envío, cambia a series definitivas y entorno Producción, y define `SUNAT_ALLOW_PRODUCTION=true`.
 
 **Por un PSE/OSE:** `SUNAT_MODE=http`, `SUNAT_HTTP_URL` (HTTPS) y `SUNAT_HTTP_TOKEN`; adapta el contrato descrito en `DECISIONES.md`. `SUNAT_MODE=simulation` sirve solo para pruebas y no tiene valor tributario (en producción exige `SUNAT_ALLOW_SIMULATION=true`). El despacho es manual (`/app/comprobantes`).
+
+## Variables de entorno en Vercel (facturación electrónica)
+| Variable | Valor | Nota |
+|---|---|---|
+| `DATABASE_URL` | cadena del rol `saas_app` | ya existente |
+| `DATA_ENCRYPTION_KEY` | 32 bytes en base64 | **obligatoria** para guardar certificado y clave SOL; no cambiarla ni perderla |
+| `SUNAT_MODE` | `off` (por defecto), `sunat`, `http` o `simulation` | `sunat` para enviar con el certificado del negocio |
+| `SUNAT_ALLOW_PRODUCTION` | `true` solo cuando vayas a emitir en serio | sin ella, Producción queda bloqueado aunque el negocio lo elija |
+| `SUNAT_SIGNATURE_ALGORITHM` | `sha1` (por defecto) o `sha256` | cámbialo solo si Beta rechaza la firma |
+| `SUNAT_HTTP_URL`, `SUNAT_HTTP_TOKEN` | solo con `SUNAT_MODE=http` | PSE/OSE |
+| `SUNAT_ALLOW_SIMULATION` | vacía | la simulación no tiene valor tributario |
+No definas `SUNAT_SOAP_URL` ni `SUNAT_CONSULT_URL` en Vercel: existen solo para pruebas locales y se rechazan en producción.

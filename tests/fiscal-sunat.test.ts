@@ -32,7 +32,7 @@ const OTHER_RUC = '20131312955';
 const document = (over: Partial<InvoiceDocument> = {}, items = [{ quantity: 2, total: 118 }]): InvoiceDocument => {
   const a = fiscalAmounts(items);
   return {
-    idempotencyKey: 't:F001-7', environment: 'BETA', issuer: { ruc: RUC, legalName: 'Importadora Ñandú & Hijos S.A.C.', address: 'Av. Perú 123 <Int. 4>', ubigeo: '150101' },
+    idempotencyKey: 't:F001-7', environment: 'BETA', issuer: { ruc: RUC, legalName: 'Importadora Ñandú & Hijos S.A.C.', address: 'Av. Perú 123 <Int. 4>', ubigeo: '150101', email: 'facturacion@empresa.pe' },
     type: '01', series: 'F001', number: 7, issueDate: '2026-12-05', issueTime: '10:30:00', currency: 'PEN',
     buyer: { docType: '6', docNumber: OTHER_RUC, name: 'Cliente "Mayorista" S.A.' },
     items: items.map((it, i) => ({ sku: `SKU-${i}`, description: 'Chocolate 70 % & almendras <caja>', quantity: it.quantity, unitPrice: it.total / it.quantity, total: it.total, taxable: a.lines[i].taxable, igv: a.lines[i].igv, unitValue: a.lines[i].unitValue, unitPriceWithTax: a.lines[i].unitPrice })),
@@ -127,9 +127,11 @@ describe('XML UBL 2.1 y firma', () => {
     expect(factura).toContain('<cbc:PaymentMeansID>Contado</cbc:PaymentMeansID>');
     expect(factura).toContain('Importadora Ñandú &amp; Hijos S.A.C.');
     expect(factura).toContain('almendras &lt;caja&gt;');
+    expect(factura).toContain('<cac:Contact><cbc:ElectronicMail>facturacion@empresa.pe</cbc:ElectronicMail></cac:Contact>');
     expect(factura).not.toContain('<Int. 4>');
     expect(sunatFileName(document())).toBe(`${RUC}-01-F001-7`);
 
+    expect(buildInvoiceXml(document({ issuer: { ruc: RUC, legalName: 'X', address: '', ubigeo: '', email: '' } }))).not.toContain('cac:Contact');
     const boleta = buildInvoiceXml(document({ type: '03', series: 'B001', buyer: { docType: '0', docNumber: '', name: 'CLIENTES VARIOS' } }));
     expect(boleta).toContain('<cbc:ID schemeID="-">-</cbc:ID>');
     expect(boleta).not.toContain('PaymentTerms');
@@ -225,6 +227,28 @@ describe('configuración del certificado desde el panel del negocio', () => {
     expect((await row()).certificateExpiresAt!.toISOString().slice(0, 10)).toBe(addDays(todayISO(), 30));
   });
 
+  it('valida los datos básicos del emisor y no inventa un correo: sugiere el del administrador sin guardarlo', async () => {
+    const other = await makeBusiness({ sunat: true });
+    const ctx = (await authenticate(other.adminAuth.token)).ctx!;
+    const c = makeCertificate();
+    const base = { ruc: RUC, solUser: 'F1', solPassword: 'x-clave', certificateBase64: c.base64, certificatePassword: c.password, environment: 'BETA' as const };
+    await expect(saveSunat(ctx, { ...base, ruc: '20123456789' })).rejects.toMatchObject({ code: 'BAD_RUC' });
+    await expect(saveSunat(ctx, { ...base, ruc: '2010007097' })).rejects.toMatchObject({ code: 'BAD_RUC' });
+    await expect(saveSunat(ctx, { ...base, contactEmail: 'sin-arroba' })).rejects.toMatchObject({ code: 'BAD_EMAIL' });
+    expect(await withTenant(other.tenantId, (tx) => tx.sunatConfig.count())).toBe(0);
+    expect(await getSunat(ctx)).toMatchObject({ configured: false, contactEmail: '', suggestedEmail: ctx.email });
+    // Sin razón social propia ni del negocio no se puede configurar.
+    await withTenant(other.tenantId, (tx) => tx.tenantSettings.update({ where: { tenantId: other.tenantId }, data: { legalName: '' } }));
+    await expect(saveSunat(ctx, base)).rejects.toMatchObject({ code: 'BAD_LEGAL_NAME' });
+    await saveSunat(ctx, { ...base, legalName: 'Importadora Norte SAC' });
+    expect(await getSunat(ctx)).toMatchObject({ configured: true, legalName: 'Importadora Norte SAC', contactEmail: '' });
+    // Guardar sin indicar correo conserva el existente (vacío aquí); con correo lo guarda en minúsculas y no se borra al editar otros campos.
+    await saveSunat(ctx, { ruc: RUC, solUser: 'F1', environment: 'BETA', contactEmail: 'Contacto@Norte.PE' });
+    expect((await getSunat(ctx)).contactEmail).toBe('contacto@norte.pe');
+    await saveSunat(ctx, { ruc: RUC, solUser: 'F2', environment: 'BETA' });
+    expect(await getSunat(ctx)).toMatchObject({ contactEmail: 'contacto@norte.pe', solUser: 'F2' });
+  });
+
   it('editar sin volver a cargar conserva certificado y clave; no se devuelven secretos', async () => {
     await saveSunat(await admin(), input());
     const before = await row();
@@ -254,7 +278,7 @@ describe('envío directo a SUNAT (servidor de pruebas local)', () => {
 
   const admin = async () => (await authenticate(b.adminAuth.token)).ctx!;
   const configure = async (environment: 'BETA' | 'PRODUCCION' = 'BETA') => saveSunat(await admin(), {
-    ruc: RUC, solUser: 'MODDATOS', solPassword: 'clave-sol-secreta', certificateBase64: cert.base64, certificatePassword: cert.password, environment, legalName: 'Importadora SAC',
+    ruc: RUC, solUser: 'MODDATOS', solPassword: 'clave-sol-secreta', certificateBase64: cert.base64, certificatePassword: cert.password, environment, legalName: 'Importadora SAC', contactEmail: 'fiscal@importadora.pe',
   });
   const sell = async (extra: object = {}, quantity = 1) => {
     const sale = register.sale(v, quantity, 50, { fiscalDoc: 'BOLETA', ...extra });
@@ -320,6 +344,7 @@ describe('envío directo a SUNAT (servidor de pruebas local)', () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({ action: 'urn:sendBill', user: `${RUC}MODDATOS`, password: 'clave-sol-secreta', fileName: `${RUC}-03-${d.series}-${d.number}.zip` });
     expect(calls[0].xml).toBe(d.xml);
+    expect(d.xml).toContain('<cac:Contact><cbc:ElectronicMail>fiscal@importadora.pe</cbc:ElectronicMail></cac:Contact>');
     expect(verifySignature(calls[0].xml, loadCertificate(cert.base64, cert.password).certificatePem)).toBe(true);
     expect(calls[0].xml).toContain('<cbc:PayableAmount currencyID="PEN">100.00</cbc:PayableAmount>');
     expect(d).toMatchObject({ providerMode: 'sunat', environment: 'BETA', simulated: false, cdrCode: '0', cdrMessage: 'La Boleta ha sido aceptada', attempts: 1 });

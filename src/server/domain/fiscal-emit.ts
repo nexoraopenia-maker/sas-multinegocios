@@ -37,7 +37,7 @@ async function nextNumber(tx: Tx, ctx: Ctx, series: string) {
 }
 
 async function seriesFor(tx: Tx, ctx: Ctx, doc: FiscalDoc) {
-  const c = await tx.sunatConfig.findUnique({ where: { tenantId: ctx.tenantId } });
+  const c = await tx.sunatConfig.findUnique({ where: { tenantId: ctx.tenantId }, select: { boletaSeries: true, facturaSeries: true } });
   return doc === 'FACTURA' ? c?.facturaSeries ?? DEFAULT_SERIES.FACTURA : c?.boletaSeries ?? DEFAULT_SERIES.BOLETA;
 }
 
@@ -73,6 +73,7 @@ export async function queueElectronicDocument(tx: Tx, ctx: Ctx, input: {
       issueDate: new Date(`${issueDate}T00:00:00Z`), buyerDocType: buyer.buyer.docType, buyerDocNumber: buyer.buyer.docNumber, buyerName: buyer.buyer.name,
       taxable: amounts.taxable, igv: amounts.igv, total: amounts.total, detail: 'En cola para enviar a SUNAT',
     },
+    select: { id: true },
   });
   return { ok: true, id: doc.id, label: formatDocNumber(series, number) };
 }
@@ -122,7 +123,7 @@ export async function buildPayload(tx: Tx, ctx: Ctx, docId: string): Promise<Inv
 
   return {
     idempotencyKey: `${ctx.tenantId}:${doc.series}-${doc.number}`, environment: config.environment === 'PRODUCCION' ? 'PRODUCCION' : 'BETA',
-    issuer: { ruc: config.ruc, legalName: (config.legalName || settings.legalName).trim(), address: config.address, ubigeo: config.ubigeo },
+    issuer: { ruc: config.ruc, legalName: (config.legalName || settings.legalName).trim(), address: config.address, ubigeo: config.ubigeo, email: config.contactEmail },
     type: doc.docType === '01' ? '01' : '03', series: doc.series!, number: doc.number!,
     issueDate: day(doc.issueDate ?? sale.occurredAt), issueTime: limaTime(sale.occurredAt), currency: doc.currency,
     buyer: { docType: doc.buyerDocType, docNumber: doc.buyerDocNumber, name: doc.buyerName || 'CLIENTES VARIOS' },
