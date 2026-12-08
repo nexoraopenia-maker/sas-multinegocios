@@ -3,7 +3,7 @@
  * Greenter. Se envían con sendSummary (asíncrono): SUNAT devuelve un ticket y luego la constancia con getStatus.
  */
 import type { SummaryBatch, VoidedBatch } from './provider';
-import { COMMON_NAMESPACES, EMPTY_EXTENSIONS, money, signatureBlock, taxScheme, xmlText } from './ubl';
+import { COMMON_NAMESPACES, EMPTY_EXTENSIONS, igvPercent, money, signatureBlock, taxScheme, xmlText } from './ubl';
 
 const SAC = ' xmlns:sac="urn:sunat:names:specification:ubl:peru:schema:xsd:SunatAggregateComponents-1"';
 
@@ -25,7 +25,7 @@ export function buildSummaryXml(batch: SummaryBatch): string {
     `<cac:Status><cbc:ConditionCode>${l.action === 'VOID' ? 3 : 1}</cbc:ConditionCode></cac:Status>`,
     amount('TotalAmount', l.total, 'sac'),
     `<sac:BillingPayment>${amount('PaidAmount', l.taxable)}<cbc:InstructionID>01</cbc:InstructionID></sac:BillingPayment>`,
-    `<cac:TaxTotal>${amount('TaxAmount', l.igv)}<cac:TaxSubtotal>${amount('TaxAmount', l.igv)}<cac:TaxCategory>${taxScheme}</cac:TaxCategory></cac:TaxSubtotal></cac:TaxTotal>`,
+    `<cac:TaxTotal>${amount('TaxAmount', l.igv)}<cac:TaxSubtotal>${amount('TaxAmount', l.igv)}<cac:TaxCategory>${igvPercent}${taxScheme}</cac:TaxCategory></cac:TaxSubtotal></cac:TaxTotal>`,
     '</sac:SummaryDocumentsLine>',
   ].join(''));
   return `<?xml version="1.0" encoding="UTF-8"?><SummaryDocuments xmlns="urn:sunat:names:specification:ubl:peru:schema:xsd:SummaryDocuments-1"${COMMON_NAMESPACES}${SAC}>`

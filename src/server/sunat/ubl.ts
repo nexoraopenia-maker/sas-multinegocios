@@ -5,6 +5,7 @@
  * El Resumen Diario y la Comunicación de Baja están en `batches.ts`.
  */
 import { amountInWords } from '@/shared/amount-words';
+import { IGV_RATE } from '@/shared/fiscal-docs';
 import type { InvoiceDocument } from './provider';
 
 // Quita caracteres que XML 1.0 no admite y escapa los reservados.
@@ -17,6 +18,8 @@ export const money = (n: number) => n.toFixed(2);
 const precise = (n: number) => n.toFixed(10).replace(/(\.\d{2}\d*?)0+$/, '$1');
 
 export const taxScheme = '<cac:TaxScheme><cbc:ID>1000</cbc:ID><cbc:Name>IGV</cbc:Name><cbc:TaxTypeCode>VAT</cbc:TaxTypeCode></cac:TaxScheme>';
+/** Tasa del IGV: SUNAT la exige en cada línea, junto al tributo 1000 (error 2992 si falta). Va antes de TaxScheme. */
+export const igvPercent = `<cbc:Percent>${(IGV_RATE * 100).toFixed(2)}</cbc:Percent>`;
 export const EMPTY_EXTENSIONS = '<ext:UBLExtensions><ext:UBLExtension><ext:ExtensionContent></ext:ExtensionContent></ext:UBLExtension></ext:UBLExtensions>';
 export const COMMON_NAMESPACES = ' xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"'
   + ' xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2"'
@@ -67,7 +70,7 @@ function lines(doc: InvoiceDocument, element: 'InvoiceLine' | 'CreditNoteLine', 
     amount('LineExtensionAmount', item.taxable),
     `<cac:PricingReference><cac:AlternativeConditionPrice><cbc:PriceAmount currencyID="${doc.currency}">${precise(item.unitPriceWithTax)}</cbc:PriceAmount><cbc:PriceTypeCode>01</cbc:PriceTypeCode></cac:AlternativeConditionPrice></cac:PricingReference>`,
     `<cac:TaxTotal>${amount('TaxAmount', item.igv)}<cac:TaxSubtotal>${amount('TaxableAmount', item.taxable)}${amount('TaxAmount', item.igv)}`,
-    `<cac:TaxCategory><cbc:Percent>18.00</cbc:Percent><cbc:TaxExemptionReasonCode>10</cbc:TaxExemptionReasonCode>${taxScheme}</cac:TaxCategory></cac:TaxSubtotal></cac:TaxTotal>`,
+    `<cac:TaxCategory>${igvPercent}<cbc:TaxExemptionReasonCode>10</cbc:TaxExemptionReasonCode>${taxScheme}</cac:TaxCategory></cac:TaxSubtotal></cac:TaxTotal>`,
     `<cac:Item><cbc:Description>${xmlText(item.description.slice(0, 500))}</cbc:Description>`,
     item.sku ? `<cac:SellersItemIdentification><cbc:ID>${xmlText(item.sku.slice(0, 30))}</cbc:ID></cac:SellersItemIdentification>` : '',
     '</cac:Item>',

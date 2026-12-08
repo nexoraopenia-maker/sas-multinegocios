@@ -49,6 +49,8 @@ describe('XML de nota de crédito, resumen diario y baja', () => {
     const xml = buildSummaryXml(summary);
     expect(xml).toContain('<cbc:ID>RC-20261207-1</cbc:ID><cbc:ReferenceDate>2026-12-06</cbc:ReferenceDate><cbc:IssueDate>2026-12-07</cbc:IssueDate>');
     expect(xml.match(/<sac:SummaryDocumentsLine>/g)).toHaveLength(3);
+    // Cada línea declara la tasa junto al tributo 1000 (sin ella SUNAT responde 2992).
+    expect(xml.match(/<cac:TaxCategory><cbc:Percent>18\.00<\/cbc:Percent><cac:TaxScheme><cbc:ID>1000</g)).toHaveLength(3);
     expect(xml.match(/<cbc:ConditionCode>3<\/cbc:ConditionCode>/g)).toHaveLength(1);
     expect(xml.match(/<cbc:ConditionCode>1<\/cbc:ConditionCode>/g)).toHaveLength(2);
     expect(xml).toContain('<cac:BillingReference><cac:InvoiceDocumentReference><cbc:ID>B001-1</cbc:ID>');
@@ -79,6 +81,7 @@ describe('XML de nota de crédito, resumen diario y baja', () => {
     expect(xml).toContain('<cbc:DocumentTypeCode>01</cbc:DocumentTypeCode></cac:InvoiceDocumentReference>');
     expect(xml).toContain('<cac:CreditNoteLine><cbc:ID>1</cbc:ID><cbc:CreditedQuantity unitCode="NIU">1</cbc:CreditedQuantity>');
     expect(xml).not.toContain('PaymentTerms');
+    expect(xml).toContain('<cac:TaxCategory><cbc:Percent>18.00</cbc:Percent><cbc:TaxExemptionReasonCode>10</cbc:TaxExemptionReasonCode>');
     expect(verifySignature(signXml(xml, key).xml, key.certificatePem)).toBe(true);
   });
 
