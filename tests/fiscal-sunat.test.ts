@@ -281,12 +281,13 @@ describe('envío directo a SUNAT (servidor de pruebas local)', () => {
     ruc: RUC, solUser: 'MODDATOS', solPassword: 'clave-sol-secreta', certificateBase64: cert.base64, certificatePassword: cert.password, environment, legalName: 'Importadora SAC', contactEmail: 'fiscal@importadora.pe',
   });
   const sell = async (extra: object = {}, quantity = 1) => {
-    const sale = register.sale(v, quantity, 50, { fiscalDoc: 'BOLETA', ...extra });
+    // Estas pruebas cubren el envío individual (sendBill): facturas. Las boletas van por Resumen Diario (fiscal-batches.test.ts).
+    const sale = register.sale(v, quantity, 50, { ...factura, ...extra });
     const result = (await must(await admin(), register.deviceKey, 'sale.create', sale)).result as { fiscal: string; fiscalReason: string };
     return { sale, result };
   };
   const factura = { fiscalDoc: 'FACTURA', customer: { id: randomUUID(), name: 'Acme SAC', docNumber: OTHER_RUC, phone: '', email: '' } };
-  const doc = (saleId: string) => withTenant(b.tenantId, (tx) => tx.electronicDocument.findFirstOrThrow({ where: { saleId } }));
+  const doc = (saleId: string) => withTenant(b.tenantId, (tx) => tx.electronicDocument.findFirstOrThrow({ where: { saleId, docType: { in: ['01', '03'] } } }));
   const send = async (saleId: string) => sendDocument(await admin(), (await doc(saleId)).id);
   const callsFor = (d: { xmlName: string | null }) => calls.filter((c) => c.fileName === `${d.xmlName}.zip`);
 
@@ -342,7 +343,7 @@ describe('envío directo a SUNAT (servidor de pruebas local)', () => {
     expect(await send(sale.saleId)).toMatchObject({ status: 'ACCEPTED', sent: true });
     const d = await doc(sale.saleId);
     expect(calls).toHaveLength(1);
-    expect(calls[0]).toMatchObject({ action: 'urn:sendBill', user: `${RUC}MODDATOS`, password: 'clave-sol-secreta', fileName: `${RUC}-03-${d.series}-${d.number}.zip` });
+    expect(calls[0]).toMatchObject({ action: 'urn:sendBill', user: `${RUC}MODDATOS`, password: 'clave-sol-secreta', fileName: `${RUC}-01-${d.series}-${d.number}.zip` });
     expect(calls[0].xml).toBe(d.xml);
     expect(d.xml).toContain('<cac:Contact><cbc:ElectronicMail>fiscal@importadora.pe</cbc:ElectronicMail></cac:Contact>');
     expect(verifySignature(calls[0].xml, loadCertificate(cert.base64, cert.password).certificatePem)).toBe(true);
@@ -494,7 +495,8 @@ describe('envío directo a SUNAT (servidor de pruebas local)', () => {
     expect(await doc(sent.sale.saleId)).toMatchObject({ status: 'ACCEPTED' });
     const notices = await withTenant(b.tenantId, (tx) => tx.supervisorNotice.findMany({ where: { tenantId: b.tenantId, type: 'FISCAL_REVERSAL' } }));
     expect(notices).toHaveLength(1);
-    expect(notices[0].message).toContain('comunicación de baja');
+    expect(notices[0].message).toContain('Comunicación de Baja');
+    expect(await doc(sent.sale.saleId)).toMatchObject({ annulment: 'PENDING', annulmentKind: 'BAJA', annulmentReason: 'Cliente desiste' });
   });
 
   it('una devolución avisa que requiere nota de crédito sin cancelar el comprobante', async () => {

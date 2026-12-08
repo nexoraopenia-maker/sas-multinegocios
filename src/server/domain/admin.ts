@@ -157,6 +157,10 @@ export const sunatInput = z.object({
   legalName: z.string().trim().max(150).optional(),
   address: z.string().trim().max(200).optional(),
   ubigeo: z.string().trim().regex(/^(\d{6})?$/, 'El ubigeo tiene 6 dígitos').optional(),
+  facturaCreditSeries: z.string().trim().toUpperCase().regex(SERIES_PATTERN.FACTURA, 'La serie de notas de facturas empieza con F y tiene 4 caracteres (p. ej. FC01)').optional(),
+  boletaCreditSeries: z.string().trim().toUpperCase().regex(SERIES_PATTERN.BOLETA, 'La serie de notas de boletas empieza con B y tiene 4 caracteres (p. ej. BC01)').optional(),
+  /** Envío automático por la tarea programada. */
+  autoSend: z.boolean().optional(),
   /** Correo de contacto fiscal; vacío conserva el guardado. */
   contactEmail: z.union([z.literal(''), z.string().trim().toLowerCase().email('El correo de contacto no es válido').max(120)]).optional(),
 });
@@ -196,6 +200,9 @@ export async function getSunat(ctx: Ctx) {
       legalName: c?.legalName ?? '', defaultLegalName: settings.legalName, address: c?.address ?? '', ubigeo: c?.ubigeo ?? '', queued,
       // Si aún no hay correo fiscal, se sugiere el de quien administra la cuenta (no se guarda hasta confirmar).
       contactEmail: c?.contactEmail ?? '', suggestedEmail: ctx.email,
+      facturaCreditSeries: c?.facturaCreditSeries ?? 'FC01', boletaCreditSeries: c?.boletaCreditSeries ?? 'BC01',
+      autoSend: c?.autoSend ?? false, lastCronAt: c?.lastCronAt?.toISOString() ?? null, lastCronResult: c?.lastCronResult ?? '',
+      cronReady: (process.env.CRON_SECRET ?? '').length >= 16,
       certificateExpiresAt: c?.certificateExpiresAt?.toISOString().slice(0, 10) ?? '',
       certificate: stored?.certificate ? publicInfo(stored.certificate) : null, certificateError: stored?.error ?? '',
       delivery: choice.provider
@@ -214,6 +221,9 @@ export async function saveSunat(ctx: Ctx, input: z.infer<typeof sunatInput>) {
   // En soporte se configura y se prueba en Beta; pasar a Producción lo decide el propio negocio.
   if (ctx.support && input.environment === 'PRODUCCION' && current?.environment !== 'PRODUCCION') {
     throw new AppError('En modo soporte no se activa Producción: el cambio lo confirma el propio negocio.', 403, 'SUPPORT_RESTRICTED');
+  }
+  if (ctx.support && input.environment === 'PRODUCCION' && input.autoSend && !current?.autoSend) {
+    throw new AppError('En modo soporte no se activa el envío automático a Producción: lo confirma el propio negocio.', 403, 'SUPPORT_RESTRICTED');
   }
   // Datos básicos del emisor, también cuando la llamada no pasa por la API (el RUC lleva dígito verificador).
   if (!isValidRuc(input.ruc)) throw new AppError('El RUC no es válido (11 dígitos con dígito verificador).', 400, 'BAD_RUC');
@@ -240,9 +250,14 @@ export async function saveSunat(ctx: Ctx, input: z.infer<typeof sunatInput>) {
   const settings = await withTenant(ctx.tenantId, (tx) => tx.tenantSettings.findUniqueOrThrow({ where: { tenantId: ctx.tenantId }, select: { legalName: true } }));
   if (!(input.legalName ?? current?.legalName ?? '').trim() && !settings.legalName.trim()) throw new AppError('Indica la razón social del emisor, tal como figura en la ficha RUC.', 400, 'BAD_LEGAL_NAME');
 
-  const data = {
-    ruc: input.ruc, solUser: input.solUser, environment: input.environment,
+  const series = {
     boletaSeries: input.boletaSeries ?? current?.boletaSeries ?? 'B001', facturaSeries: input.facturaSeries ?? current?.facturaSeries ?? 'F001',
+    boletaCreditSeries: input.boletaCreditSeries ?? current?.boletaCreditSeries ?? 'BC01', facturaCreditSeries: input.facturaCreditSeries ?? current?.facturaCreditSeries ?? 'FC01',
+  };
+  if (series.boletaSeries === series.boletaCreditSeries || series.facturaSeries === series.facturaCreditSeries) throw new AppError('Las notas de crédito necesitan una serie distinta de la de sus comprobantes.');
+
+  const data = {
+    ruc: input.ruc, solUser: input.solUser, environment: input.environment, ...series, autoSend: input.autoSend ?? current?.autoSend ?? false,
     contactEmail: input.contactEmail === undefined ? current?.contactEmail ?? '' : input.contactEmail.trim().toLowerCase(), legalName: input.legalName ?? current?.legalName ?? '', address: input.address ?? current?.address ?? '', ubigeo: input.ubigeo ?? current?.ubigeo ?? '',
     ...(input.solPassword ? { solPasswordEnc: encryptSecret(input.solPassword) } : {}),
     ...(secrets ?? {}),
@@ -251,7 +266,7 @@ export async function saveSunat(ctx: Ctx, input: z.infer<typeof sunatInput>) {
     if (current) await tx.sunatConfig.update({ where: { tenantId: ctx.tenantId }, data });
     else await tx.sunatConfig.create({ data: { ...data, solPasswordEnc: data.solPasswordEnc!, ...secrets!, tenantId: ctx.tenantId } });
     await audit(tx, ctx, 'sunat.configure', 'SunatConfig', ctx.tenantId, {
-      ruc: input.ruc, environment: input.environment, certificateReplaced: !!secrets, solPasswordReplaced: !!input.solPassword,
+      ruc: input.ruc, environment: input.environment, autoSend: data.autoSend, certificateReplaced: !!secrets, solPasswordReplaced: !!input.solPassword,
       certificateExpiresAt: (secrets?.certificateExpiresAt ?? current?.certificateExpiresAt)?.toISOString().slice(0, 10) ?? null,
     });
   });

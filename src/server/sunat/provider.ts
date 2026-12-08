@@ -12,7 +12,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { ProviderDuplicate, ProviderUnavailable, type ProviderResult } from './errors';
-import { getStatusCdr, sendBill, SUNAT_ENDPOINTS, type SolCredentials } from './soap';
+import { getStatus, getStatusCdr, sendBill, sendSummary, SUNAT_ENDPOINTS, type SolCredentials } from './soap';
 
 export { ProviderDuplicate, ProviderRejectedXml, ProviderUnavailable, type ProviderResult } from './errors';
 
@@ -21,7 +21,7 @@ export interface InvoiceDocument {
   idempotencyKey: string;
   environment: 'BETA' | 'PRODUCCION';
   issuer: { ruc: string; legalName: string; address: string; ubigeo: string; email: string };
-  type: '01' | '03';
+  type: '01' | '03' | '07';
   series: string;
   number: number;
   issueDate: string;
@@ -36,7 +36,32 @@ export interface InvoiceDocument {
   totals: { taxable: number; igv: number; total: number };
   /** Forma de pago (obligatoria en facturas). */
   payment: { type: 'Contado' } | { type: 'Credito'; amount: number; installments: { amount: number; dueDate: string }[] };
+  /** Solo notas de crédito: motivo (catálogo 09) y comprobante que modifica. */
+  note?: { reasonCode: string; reasonText: string; refId: string; refType: '01' | '03' };
 }
+
+interface BatchHeader {
+  idempotencyKey: string;
+  environment: 'BETA' | 'PRODUCCION';
+  issuer: { ruc: string; legalName: string };
+  /** RC-AAAAMMDD-N o RA-AAAAMMDD-N. */
+  name: string;
+  issueDate: string;
+  referenceDate: string;
+  currency: string;
+}
+export interface SummaryBatch extends BatchHeader {
+  kind: 'SUMMARY';
+  lines: {
+    type: '03' | '07'; id: string; buyer: { docType: string; docNumber: string }; action: 'ADD' | 'VOID';
+    total: number; taxable: number; igv: number; ref?: { id: string; type: '03' };
+  }[];
+}
+export interface VoidedBatch extends BatchHeader {
+  kind: 'VOID';
+  lines: { type: '01' | '07'; series: string; number: number; reason: string }[];
+}
+export type Batch = SummaryBatch | VoidedBatch;
 
 export interface Submission {
   /** XML firmado por este sistema (modos que firman). */
@@ -51,11 +76,20 @@ export interface InvoiceProvider {
   /** Motivo por el que no puede enviar a ese entorno (no consume intentos). */
   blocked?(environment: InvoiceDocument['environment']): string;
   send(doc: InvoiceDocument, submission: Submission): Promise<ProviderResult>;
+  /** Resúmenes y bajas (asíncronos). Ausente si el proveedor no los admite: las boletas se envían una a una. */
+  batches?: {
+    send(batch: { name: string; environment: InvoiceDocument['environment'] }, submission: Submission): Promise<string>;
+    status(ticket: string, batch: { name: string; environment: InvoiceDocument['environment'] }, submission: Submission): Promise<ProviderResult | 'PENDING'>;
+  };
 }
 
 export const simulationProvider: InvoiceProvider = {
   mode: 'simulation',
   signs: true,
+  batches: {
+    async send(batch) { return `SIM-${createHash('sha256').update(batch.name).digest('hex').slice(0, 12)}`; },
+    async status(_ticket, batch) { return { outcome: 'ACCEPTED', cdrCode: '0', cdrMessage: `SIMULACIÓN: ${batch.name} sin valor tributario`, observations: [], simulated: true }; },
+  },
   async send(doc, submission) {
     const hash = submission.signed?.hash ?? createHash('sha256').update(doc.idempotencyKey).digest('base64');
     return { outcome: 'ACCEPTED', cdrCode: '0', cdrMessage: `SIMULACIÓN: ${doc.series}-${doc.number} sin valor tributario`, observations: [], ticket: `SIM-${hash.slice(0, 10)}`, hash, simulated: true };
@@ -69,6 +103,16 @@ export function sunatProvider(options: { allowProduction: boolean; billUrl?: str
     signs: true,
     blocked: (environment) => (environment === 'PRODUCCION' && !options.allowProduction
       ? 'El envío a SUNAT en producción no está habilitado en este servidor (SUNAT_ALLOW_PRODUCTION=true).' : ''),
+    batches: {
+      async send(batch, { signed, sol }) {
+        if (!signed || !sol) throw new ProviderUnavailable('Falta el XML firmado o las credenciales SOL');
+        return sendSummary(options.billUrl ?? SUNAT_ENDPOINTS[batch.environment], sol, signed.name, signed.xml, options.timeoutMs);
+      },
+      async status(ticket, batch, { sol }) {
+        if (!sol) throw new ProviderUnavailable('Faltan las credenciales SOL');
+        return getStatus(options.billUrl ?? SUNAT_ENDPOINTS[batch.environment], sol, ticket, batch.name, options.timeoutMs);
+      },
+    },
     async send(doc, { signed, sol }) {
       if (!signed || !sol) throw new ProviderUnavailable('Falta el XML firmado o las credenciales SOL');
       const url = options.billUrl ?? SUNAT_ENDPOINTS[doc.environment];

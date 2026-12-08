@@ -44,7 +44,7 @@ Para el escaneo, además: activa *Agente de IA* en la cuenta y agrega en SuperAd
 
 ## 4. Actualizaciones
 
-> Esta versión añade las migraciones `20261128000000_purchase_scan`, `20261201000000_sunat_certificate_expiry` `20261202000000_food_importer` (roles, precio por mayor y cuentas por cobrar) y `20261203000000_credit_limit_wholesale_history` (cupo de crédito, cuotas e historial del precio por mayor) y `20261204000000_installments_restock` (cuotas con estado, modo de mora y registro de reposición) `20261205000000_fiscal_pipeline_imports` (numeración y estados de comprobantes electrónicos, series y órdenes de importación) `20261206000000_sunat_direct_signing` (datos del emisor, XML firmado y constancia CDR) `20261207000000_sunat_contact_email` (correo fiscal del emisor) y `20261208000000_support_mode` (modo soporte del SuperAdmin). Aplícalas **antes** de desplegar el código.
+> Esta versión añade las migraciones `20261128000000_purchase_scan`, `20261201000000_sunat_certificate_expiry` `20261202000000_food_importer` (roles, precio por mayor y cuentas por cobrar) y `20261203000000_credit_limit_wholesale_history` (cupo de crédito, cuotas e historial del precio por mayor) y `20261204000000_installments_restock` (cuotas con estado, modo de mora y registro de reposición) `20261205000000_fiscal_pipeline_imports` (numeración y estados de comprobantes electrónicos, series y órdenes de importación) `20261206000000_sunat_direct_signing` (datos del emisor, XML firmado y constancia CDR) `20261207000000_sunat_contact_email` (correo fiscal del emisor) `20261208000000_support_mode` (modo soporte del SuperAdmin) y `20261209000000_sunat_cron_annulment` (envío automático, notas de crédito, resumen diario y bajas). Aplícalas **antes** de desplegar el código: sin la última fallan las ventas con boleta o factura.
 
 1. Aplica primero las migraciones nuevas: `npm run db:migrate` (con `DIRECT_URL` de producción).
 2. Despliega. Los dispositivos descargan la versión nueva al recargar con conexión.
@@ -53,7 +53,7 @@ Nunca edites una migración ya aplicada: crea otra. Si una migración futura mod
 
 ## 5. Render
 
-**No se necesita.** La sincronización la inicia cada dispositivo y no hay tareas programadas ni procesos persistentes. Se reevaluará al implementar el envío a SUNAT (cola con reintentos).
+**No se necesita.** La sincronización la inicia cada dispositivo y la única tarea programada (envío a SUNAT) usa Vercel Cron; no hay procesos persistentes.
 
 ## 6. Respaldos
 
@@ -83,7 +83,7 @@ Por defecto (`SUNAT_MODE=off`) nada se envía: las boletas y facturas quedan en 
 3. Emite una boleta y una factura de prueba y envíalas desde *Comprobantes SUNAT*. Revisa el CDR y las observaciones. Si SUNAT rechaza la firma, prueba `SUNAT_SIGNATURE_ALGORITHM=sha256`.
 4. Para Producción: registra el certificado en SOL, crea el usuario SOL secundario con el perfil de envío, cambia a series definitivas y entorno Producción, y define `SUNAT_ALLOW_PRODUCTION=true`.
 
-**Por un PSE/OSE:** `SUNAT_MODE=http`, `SUNAT_HTTP_URL` (HTTPS) y `SUNAT_HTTP_TOKEN`; adapta el contrato descrito en `DECISIONES.md`. `SUNAT_MODE=simulation` sirve solo para pruebas y no tiene valor tributario (en producción exige `SUNAT_ALLOW_SIMULATION=true`). El despacho es manual (`/app/comprobantes`).
+**Por un PSE/OSE:** `SUNAT_MODE=http`, `SUNAT_HTTP_URL` (HTTPS) y `SUNAT_HTTP_TOKEN`; adapta el contrato descrito en `DECISIONES.md`. `SUNAT_MODE=simulation` sirve solo para pruebas y no tiene valor tributario (en producción exige `SUNAT_ALLOW_SIMULATION=true`). El despacho es manual (`/app/comprobantes`) o automático (abajo). Un PSE no recibe resúmenes ni bajas: se hacen en su portal.
 
 ## Variables de entorno en Vercel (facturación electrónica)
 | Variable | Valor | Nota |
@@ -95,4 +95,26 @@ Por defecto (`SUNAT_MODE=off`) nada se envía: las boletas y facturas quedan en 
 | `SUNAT_SIGNATURE_ALGORITHM` | `sha1` (por defecto) o `sha256` | cámbialo solo si Beta rechaza la firma |
 | `SUNAT_HTTP_URL`, `SUNAT_HTTP_TOKEN` | solo con `SUNAT_MODE=http` | PSE/OSE |
 | `SUNAT_ALLOW_SIMULATION` | vacía | la simulación no tiene valor tributario |
+| `CRON_SECRET` | `openssl rand -hex 24` | sin ella (o con menos de 16 caracteres) el envío automático queda desactivado |
+
 No definas `SUNAT_SOAP_URL` ni `SUNAT_CONSULT_URL` en Vercel: existen solo para pruebas locales y se rechazan en producción.
+
+## Envío automático (Vercel Cron)
+- `vercel.json` programa `GET /api/cron/sunat` **una vez al día** a las 11:00 UTC (06:00 en Lima). Vercel añade `Authorization: Bearer <CRON_SECRET>` y solo ejecuta crons en el entorno **Production**.
+- Solo procesa negocios activos, con SUNAT habilitado y con *Configuración → SUNAT → Envío automático* marcado (apagado por defecto).
+- Envía las facturas y sus notas, agrupa las boletas **de días anteriores** en el Resumen Diario, envía las bajas pendientes y consulta los tickets abiertos. Lo que no alcance en la ejecución (límite de 60 s) queda para la siguiente.
+- Con el plan Hobby solo se permite una ejecución diaria (una frecuencia mayor hace fallar el despliegue). Con Pro puedes cambiar la programación a `*/15 * * * *` para que las constancias y reintentos no esperen un día.
+- Un ticket que SUNAT aún procesa se consulta en la siguiente ejecución o con *Consultar* en *Comprobantes SUNAT*. Los plazos tributarios de envío son responsabilidad del emisor: revisa la pantalla.
+
+## Prueba en Beta antes de Producción
+1. Aplica la migración `20261209000000_sunat_cron_annulment` y despliega con `SUNAT_MODE=sunat`, `DATA_ENCRYPTION_KEY` y `CRON_SECRET`. Deja `SUNAT_ALLOW_PRODUCTION` sin definir.
+2. En el negocio: *Configuración → SUNAT*, entorno **Beta**, usuario SOL `MODDATOS`, clave `MODDATOS`, certificado vigente y **series de prueba** (p. ej. `F999`, `B999`, `FC99`, `BC99`): lo aceptado en Beta queda como definitivo en el sistema y esos números no se reutilizan.
+3. **Factura:** vende con factura → *Enviar* → `Aceptado`; descarga XML y CDR.
+4. **Boleta:** vende con boleta → *Enviar pendientes* → aparece `RC-AAAAMMDD-N` con ticket y luego `Aceptado` (si queda pendiente, *Consultar*).
+5. **Bajas:** anula en *Ventas* una factura y una boleta aceptadas → *Enviar pendientes* → `RA-…` para la factura y un `RC-…` con estado de baja para la boleta.
+6. **Notas de crédito:** devuelve parte de una venta facturada y otra con boleta; crea además una nota por importe desde *Comprobantes SUNAT*. Envía y revisa los CDR.
+7. **Tarea programada:** marca *Envío automático*, deja una factura en cola y ejecuta, desde una terminal donde `CRON_SECRET` esté cargada:
+   `curl -H "Authorization: Bearer $CRON_SECRET" https://<tu-app>/api/cron/sunat`
+   Debe responder con los contadores; sin la cabecera responde 401. La pantalla muestra la última ejecución.
+8. Revisa observaciones y rechazos antes de seguir. El resumen diario y la baja son lo que más conviene comprobar aquí.
+9. **Producción:** registra el certificado en SOL, usa el usuario SOL secundario real, cambia a las series definitivas (también las de notas) y entorno Producción, y define `SUNAT_ALLOW_PRODUCTION=true`. Emite primero un comprobante de bajo importe y verifícalo en SOL.

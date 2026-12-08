@@ -66,9 +66,9 @@ Todo lo anterior, además:
   - Un comprobante ya ingresado (mismo RUC, tipo, serie y número) o un archivo ya usado se bloquea. El archivo original queda guardado como respaldo.
   - Cada lectura consume del mismo límite de IA que el asistente.
 - **Módulos y botones:** cada negocio ve solo lo que el SuperAdmin le habilitó (ventas, caja, ingreso, ajustes, kárdex, reportes, carga masiva, panel de indicadores y escaneo con IA, además de traslados, asistente y SUNAT). Lo apagado desaparece del menú y el servidor lo rechaza aunque se escriba la dirección. Ni el administrador del negocio puede activarlo: se pide al proveedor.
-- **Boleta y factura electrónicas:** al cobrar aparece *Comprobante* si tu cuenta tiene SUNAT. Requieren un certificado digital **vigente** (Configuración → SUNAT: archivo, contraseña y fecha de vencimiento). Sin él, las opciones aparecen deshabilitadas con el motivo y la venta sigue como comprobante interno; en caja y en inventario todo funciona igual. La factura necesita el RUC del cliente. La emisión a SUNAT aún no está implementada: los comprobantes quedan en cola.
+- **Boleta y factura electrónicas:** al cobrar aparece *Comprobante* si tu cuenta tiene SUNAT. Requieren un certificado digital **vigente** (Configuración → SUNAT: archivo y contraseña). Sin él, las opciones aparecen deshabilitadas con el motivo y la venta sigue como comprobante interno; en caja y en inventario todo funciona igual. La factura necesita el RUC del cliente. El envío y las anulaciones se explican en *Comprobantes SUNAT*, más abajo.
 - **Accesos rápidos:** abrir caja desde Vender, montos rápidos de apertura, crear sucursal desde Traslados, filtros de stock en Inventario y botones de reposición en las alertas.
-- **SUNAT** (si está activado): puedes guardar el certificado; **la emisión electrónica aún no está disponible**. Los comprobantes que imprime el sistema son internos, sin valor tributario.
+- **SUNAT** (si está activado): las boletas y facturas se envían desde *Comprobantes SUNAT*. Los comprobantes que imprime el sistema siguen siendo internos, sin la representación impresa oficial.
 
 ## SuperAdmin (dueño del sistema)
 
@@ -101,7 +101,7 @@ Un equipo sin conexión se entera de una suspensión la próxima vez que se cone
 - **Comprobantes SUNAT:** en *Comprobantes SUNAT* ves el estado de cada boleta o factura (en cola, aceptada, con observaciones, rechazada, error) y puedes enviar los pendientes o reintentar. Un comprobante aceptado o rechazado no se reenvía. Si el envío no está activado en el servidor, quedan en cola y la pantalla lo indica. Desde S/ 700 la boleta necesita el DNI o RUC del cliente.
 - **Importaciones / Aduanas** (lo habilita el SuperAdmin): crea la orden con proveedor, DAM/DUA, FOB y gastos en soles; avanza el embarque hasta «Nacionalizado» y recíbela en almacén: el costo de cada producto incluye su parte de flete, seguro y derechos.
 - **Certificado digital:** en Configuración → SUNAT elige tu archivo `.pfx`, escribe su contraseña y pulsa *Probar certificado* para ver titular, RUC y vigencia antes de guardar. Para cambiar otros datos no hace falta volver a cargarlo.
-- **XML y constancia:** en *Comprobantes SUNAT* descarga el XML firmado y el CDR de cada comprobante y consérvalos. «BETA» o «SIMULADO» significan que no tiene valor tributario. Si anulas o devuelves una venta ya enviada, haz en SUNAT la nota de crédito o la baja (el sistema te avisa).
+- **XML y constancia:** en *Comprobantes SUNAT* descarga el XML firmado y el CDR de cada comprobante y consérvalos. «BETA» o «SIMULADO» significan que no tiene valor tributario.
 - **Escáner:** la cámara lee códigos de barras y QR. Si no lee, usa *Tomar foto del código* o escribe el código o el SKU. La cámara en vivo requiere `https://`.
 - **Si no ves la pestaña SUNAT** en Configuración, la función no está activada para tu cuenta: pide al proveedor (SuperAdmin) que la active; aparecerá tras sincronizar o recargar. El correo de contacto fiscal se sugiere con el tuyo y se guarda al pulsar Guardar.
 
@@ -110,3 +110,12 @@ Un equipo sin conexión se entera de una suspensión la próxima vez que se cone
 2. Se abre la aplicación del negocio con un banner fijo «Modo Soporte». Desde ahí puedes configurar SUNAT (certificado, clave SOL, series, Beta), el negocio y las sucursales. No puedes vender, mover stock, ni gestionar usuarios, y en Producción solo puede operar el propio negocio.
 3. Pulsa **Salir de soporte** para volver al panel (el soporte también termina solo a las 2 horas, al cerrar sesión o si se suspende la cuenta).
 4. **Auditoría** muestra `support.start`, `support.end`, `support.action` y `support.view`, con tu correo y la marca «(soporte)».
+
+## Envío, anulación y corrección de comprobantes electrónicos
+- **Envío:** pulsa *Enviar pendientes*, o marca *Configuración → SUNAT → Envío automático* para que se envíen cada mañana. Las facturas van una por una; las boletas se agrupan en un **Resumen Diario** (`RC-…`), que primero queda «pendiente de CDR» y luego aceptado o rechazado.
+- **Estados:** Pendiente, Enviando, En resumen, Aceptado, Observado (aceptado con notas), Rechazado, Error (se reintenta o requiere revisión) y No enviado. El motivo aparece debajo de cada comprobante.
+- **Anular:** anula la venta en *Ventas* (devuelve stock y dinero). Si el comprobante aún no salió, no se declara. Si SUNAT ya lo aceptó hace 7 días o menos, se envía la **Comunicación de Baja** (factura) o se informa como anulado en el Resumen Diario (boleta). Pasado ese plazo, o si ya tenía notas, se emite una **Nota de Crédito**.
+- **Devolver:** registra la devolución en *Ventas*; la nota de crédito por lo devuelto se genera sola.
+- **Corregir el importe sin devolución** (p. ej. un descuento posterior): botón *Nota de crédito* del comprobante. No mueve stock ni caja.
+- **Error en los datos del cliente:** anula la venta y vuelve a registrarla con los datos correctos.
+- Nada se borra: el comprobante original, sus notas, resúmenes, XML y constancias quedan guardados.

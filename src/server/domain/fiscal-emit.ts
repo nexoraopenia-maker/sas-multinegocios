@@ -1,45 +1,26 @@
 /**
  * Tubería de comprobantes electrónicos: encolar al vender (sin contactar a nadie), firmar y enviar después, y registrar
  * la constancia. La venta, la caja y la cola sin conexión nunca dependen del envío.
+ *  - Facturas y sus notas: envío individual (sendBill).
+ *  - Boletas y sus notas: Resumen Diario (fiscal-batches.ts), salvo que el proveedor no admita resúmenes (PSE).
  */
 import { z } from 'zod';
 import { audit } from '../audit';
-import { need, needFeature, type Ctx } from '../context';
+import type { Ctx } from '../context';
 import { lock, withTenant, type Tx } from '../db';
 import { AppError, conflict, notFound } from '../errors';
 import { FISCAL_DOCS, fiscalStatus, type FiscalDoc } from '@/shared/fiscal';
-import { DEFAULT_SERIES, fiscalAmounts, formatDocNumber, resolveBuyer } from '@/shared/fiscal-docs';
+import { fiscalAmounts, formatDocNumber, resolveBuyer } from '@/shared/fiscal-docs';
 import { receiptNumber } from '@/shared/codes';
 import { todayISO } from '@/shared/stock';
-import { assertUsableCertificate, loadCertificate } from '../sunat/certificate';
-import { decryptSecret } from '../sunat/crypto';
 import { chooseProvider, ProviderDuplicate, ProviderRejectedXml, ProviderUnavailable, type InvoiceDocument, type ProviderResult, type Submission } from '../sunat/provider';
-import { signXml } from '../sunat/sign';
-import { buildInvoiceXml, sunatFileName } from '../sunat/ubl';
+import { buildCreditNoteXml, buildInvoiceXml, sunatFileName } from '../sunat/ubl';
+import { createSummaries, createVoided, processOpenBatches, sendThenPoll, type BatchOutcome } from './fiscal-batches';
+import { ACCEPTED, afterResult, day, dbDate, FINAL, loadIssuer, needFiscalAdmin, nextNumber, RETRY_MINUTES, SENDING_TIMEOUT_MS, sendLock, seriesFor, supportBlock } from './fiscal-common';
 import { loadFiscalFacts } from './fiscal';
 import { notice } from './stock';
 
-/** Esperas entre reintentos (minutos); tras agotarlas queda en ERROR para reintento manual. */
-export const RETRY_MINUTES = [1, 5, 15, 60, 180, 360, 360, 360];
-const SENDING_TIMEOUT_MS = 5 * 60_000;
-const FINAL = ['ACCEPTED', 'ACCEPTED_OBS', 'REJECTED', 'VOIDED'];
-const ACCEPTED = ['ACCEPTED', 'ACCEPTED_OBS'];
-
-const sendLock = (ctx: Ctx, id: string) => `fiscal-send:${ctx.tenantId}:${id}`;
-const day = (d: Date) => d.toISOString().slice(0, 10);
-
-/** Correlativo siguiente de una serie (sin saltos entre comprobantes encolados). */
-async function nextNumber(tx: Tx, ctx: Ctx, series: string) {
-  await lock(tx, `fiscal-number:${ctx.tenantId}:${series}`);
-  const key = `sunat:${series}`;
-  const row = await tx.counter.upsert({ where: { tenantId_key: { tenantId: ctx.tenantId, key } }, create: { tenantId: ctx.tenantId, key, value: 1 }, update: { value: { increment: 1 } } });
-  return row.value;
-}
-
-async function seriesFor(tx: Tx, ctx: Ctx, doc: FiscalDoc) {
-  const c = await tx.sunatConfig.findUnique({ where: { tenantId: ctx.tenantId }, select: { boletaSeries: true, facturaSeries: true } });
-  return doc === 'FACTURA' ? c?.facturaSeries ?? DEFAULT_SERIES.FACTURA : c?.boletaSeries ?? DEFAULT_SERIES.BOLETA;
-}
+export { RETRY_MINUTES };
 
 /**
  * Encola el comprobante electrónico de una venta: valida los datos, asigna serie y correlativo y guarda los importes.
@@ -69,34 +50,13 @@ export async function queueElectronicDocument(tx: Tx, ctx: Ctx, input: {
   const amounts = fiscalAmounts(items.map((i) => ({ quantity: Number(i.quantity), total: Number(i.total) })));
   const doc = await tx.electronicDocument.create({
     data: {
-      tenantId: ctx.tenantId, saleId: input.sale.id, branchId: input.sale.branchId, docType: FISCAL_DOCS[input.fiscalDoc].code, series, number,
+      tenantId: ctx.tenantId, saleId: input.sale.id, branchId: input.sale.branchId, docType: FISCAL_DOCS[input.fiscalDoc].code, series, number, originKey: `sale:${input.sale.id}`,
       issueDate: new Date(`${issueDate}T00:00:00Z`), buyerDocType: buyer.buyer.docType, buyerDocNumber: buyer.buyer.docNumber, buyerName: buyer.buyer.name,
       taxable: amounts.taxable, igv: amounts.igv, total: amounts.total, detail: 'En cola para enviar a SUNAT',
     },
     select: { id: true },
   });
   return { ok: true, id: doc.id, label: formatDocNumber(series, number) };
-}
-
-/**
- * Al anular o devolver una venta: lo que nunca se envió deja de enviarse; lo que SUNAT ya tiene (o pudo recibir)
- * exige un trámite que este sistema no hace (nota de crédito o comunicación de baja) y se avisa al supervisor.
- */
-export async function onSaleReversed(tx: Tx, ctx: Ctx, sale: { id: string; branchId: string; series: string; number: number }, kind: 'void' | 'return') {
-  const found = await tx.electronicDocument.findFirst({ where: { tenantId: ctx.tenantId, saleId: sale.id }, select: { id: true } });
-  if (!found) return;
-  await lock(tx, sendLock(ctx, found.id));
-  const doc = await tx.electronicDocument.findFirstOrThrow({ where: { tenantId: ctx.tenantId, id: found.id } });
-  if (doc.status === 'REJECTED' || doc.status === 'VOIDED') return;
-  const mayExist = ACCEPTED.includes(doc.status) || doc.status === 'SENDING' || doc.status === 'SENT' || (doc.attempts > 0 && doc.xmlLocked);
-  if (!mayExist && kind === 'void') {
-    await tx.electronicDocument.update({ where: { id: doc.id }, data: { status: 'VOIDED', detail: 'No se envió: la venta fue anulada.', nextAttemptAt: null } });
-    return;
-  }
-  const label = doc.series && doc.number ? formatDocNumber(doc.series, doc.number) : 'sin numerar';
-  const action = !mayExist ? 'Aún no se envió: se enviará por el importe original; la devolución requerirá una nota de crédito.'
-    : kind === 'void' ? 'Requiere comunicación de baja o nota de crédito en SUNAT (trámite manual).' : 'Requiere una nota de crédito en SUNAT (trámite manual).';
-  await notice(tx, ctx.tenantId, 'FISCAL_REVERSAL', `Venta ${receiptNumber(sale.series, sale.number)} ${kind === 'void' ? 'anulada' : 'con devolución'}, comprobante ${label}. ${action}`, sale.branchId, { saleId: sale.id, documentId: doc.id });
 }
 
 export interface SendOutcome { id: string; status: string; detail: string; sent: boolean }
@@ -106,44 +66,55 @@ const limaTime = (d: Date) => new Intl.DateTimeFormat('en-GB', { timeZone: 'Amer
 
 export async function buildPayload(tx: Tx, ctx: Ctx, docId: string): Promise<InvoiceDocument> {
   const doc = await tx.electronicDocument.findFirstOrThrow({ where: { tenantId: ctx.tenantId, id: docId } });
-  const config = await tx.sunatConfig.findUniqueOrThrow({ where: { tenantId: ctx.tenantId } });
-  const settings = await tx.tenantSettings.findUniqueOrThrow({ where: { tenantId: ctx.tenantId } });
-  const items = await tx.saleItem.findMany({ where: { tenantId: ctx.tenantId, saleId: doc.saleId }, orderBy: { id: 'asc' } });
-  const variants = await tx.variant.findMany({ where: { tenantId: ctx.tenantId, id: { in: items.map((i) => i.variantId) } }, select: { id: true, sku: true } });
+  const { issuer, environment } = await loadIssuer(tx, ctx);
   const sale = await tx.sale.findFirstOrThrow({ where: { tenantId: ctx.tenantId, id: doc.saleId } });
-  const amounts = fiscalAmounts(items.map((i) => ({ quantity: Number(i.quantity), total: Number(i.total) })));
 
+  let source: { sku: string; description: string; quantity: number; total: number; unitPrice: number }[];
+  let note: InvoiceDocument['note'];
   let payment: InvoiceDocument['payment'] = { type: 'Contado' };
-  const owed = doc.docType === '01' ? await tx.receivable.findFirst({ where: { tenantId: ctx.tenantId, saleId: doc.saleId } }) : null;
-  if (owed) {
-    const installments = await tx.receivableInstallment.findMany({ where: { tenantId: ctx.tenantId, receivableId: owed.id }, orderBy: { number: 'asc' } });
-    if (!installments.length || installments.some((i) => !i.dueDate)) throw new AppError('La factura al crédito no tiene fechas de cuota: no se puede declarar.');
-    payment = { type: 'Credito', amount: Number(owed.principal), installments: installments.map((i) => ({ amount: Number(i.amount), dueDate: day(i.dueDate!) })) };
+  if (doc.docType === '07') {
+    const original = await tx.electronicDocument.findFirstOrThrow({ where: { tenantId: ctx.tenantId, id: doc.refDocumentId! } });
+    note = { reasonCode: doc.reasonCode ?? '01', reasonText: doc.reasonText, refId: `${original.series}-${original.number}`, refType: original.docType === '01' ? '01' : '03' };
+    source = (doc.lines as { sku: string; description: string; quantity: number; total: number }[]).map((l) => ({ ...l, unitPrice: l.total / l.quantity }));
+  } else {
+    const items = await tx.saleItem.findMany({ where: { tenantId: ctx.tenantId, saleId: doc.saleId }, orderBy: { id: 'asc' } });
+    const variants = await tx.variant.findMany({ where: { tenantId: ctx.tenantId, id: { in: items.map((i) => i.variantId) } }, select: { id: true, sku: true } });
+    source = items.map((i) => ({ sku: variants.find((v) => v.id === i.variantId)?.sku ?? '', description: i.description, quantity: Number(i.quantity), total: Number(i.total), unitPrice: Number(i.unitPrice) }));
+    const owed = doc.docType === '01' ? await tx.receivable.findFirst({ where: { tenantId: ctx.tenantId, saleId: doc.saleId } }) : null;
+    if (owed) {
+      const installments = await tx.receivableInstallment.findMany({ where: { tenantId: ctx.tenantId, receivableId: owed.id }, orderBy: { number: 'asc' } });
+      if (!installments.length || installments.some((i) => !i.dueDate)) throw new AppError('La factura al crédito no tiene fechas de cuota: no se puede declarar.');
+      payment = { type: 'Credito', amount: Number(owed.principal), installments: installments.map((i) => ({ amount: Number(i.amount), dueDate: day(i.dueDate!) })) };
+    }
   }
+  const amounts = fiscalAmounts(source.map((i) => ({ quantity: i.quantity, total: i.total })));
 
   return {
-    idempotencyKey: `${ctx.tenantId}:${doc.series}-${doc.number}`, environment: config.environment === 'PRODUCCION' ? 'PRODUCCION' : 'BETA',
-    issuer: { ruc: config.ruc, legalName: (config.legalName || settings.legalName).trim(), address: config.address, ubigeo: config.ubigeo, email: config.contactEmail },
-    type: doc.docType === '01' ? '01' : '03', series: doc.series!, number: doc.number!,
-    issueDate: day(doc.issueDate ?? sale.occurredAt), issueTime: limaTime(sale.occurredAt), currency: doc.currency,
+    idempotencyKey: `${ctx.tenantId}:${doc.series}-${doc.number}`, environment, issuer,
+    type: doc.docType === '07' ? '07' : doc.docType === '01' ? '01' : '03', series: doc.series!, number: doc.number!,
+    issueDate: day(doc.issueDate ?? sale.occurredAt), issueTime: limaTime(doc.docType === '07' ? doc.createdAt : sale.occurredAt), currency: doc.currency,
     buyer: { docType: doc.buyerDocType, docNumber: doc.buyerDocNumber, name: doc.buyerName || 'CLIENTES VARIOS' },
-    items: items.map((i, k) => ({
-      sku: variants.find((v) => v.id === i.variantId)?.sku ?? '', description: i.description, quantity: Number(i.quantity), unitPrice: Number(i.unitPrice), total: Number(i.total),
+    items: source.map((i, k) => ({
+      sku: i.sku, description: i.description, quantity: i.quantity, unitPrice: i.unitPrice, total: i.total,
       taxable: amounts.lines[k].taxable, igv: amounts.lines[k].igv, unitValue: amounts.lines[k].unitValue, unitPriceWithTax: amounts.lines[k].unitPrice,
     })),
     totals: { taxable: amounts.taxable, igv: amounts.igv, total: amounts.total },
     payment,
+    ...(note ? { note } : {}),
   };
 }
 
-/** Genera y firma el XML con el certificado guardado del negocio, comprobando vigencia y RUC. */
-async function signForTenant(tx: Tx, ctx: Ctx, payload: InvoiceDocument) {
-  const config = await tx.sunatConfig.findUniqueOrThrow({ where: { tenantId: ctx.tenantId } });
-  if (!payload.issuer.legalName) throw new AppError('Completa la razón social del emisor (Configuración → SUNAT).');
-  const certificate = loadCertificate(decryptSecret(config.certificateEnc), decryptSecret(config.certPasswordEnc));
-  assertUsableCertificate(certificate, config.ruc);
-  const signed = signXml(buildInvoiceXml(payload), certificate);
-  return { name: sunatFileName(payload), ...signed };
+const isBoletaFamily = (d: { docType: string; series: string | null }) => d.docType === '03' || (d.docType === '07' && !!d.series?.startsWith('B'));
+
+/** Completa una fila de versiones anteriores: serie, correlativo, fecha de emisión e importes. */
+async function ensureNumbered(tx: Tx, ctx: Ctx, doc: { id: string; docType: string; saleId: string }) {
+  const series = await seriesFor(tx, ctx, doc.docType === '01' ? 'FACTURA' : 'BOLETA');
+  const sale = await tx.sale.findFirstOrThrow({ where: { tenantId: ctx.tenantId, id: doc.saleId }, include: { items: true } });
+  const { taxable, igv, total } = fiscalAmounts(sale.items.map((i) => ({ quantity: Number(i.quantity), total: Number(i.total) })));
+  return tx.electronicDocument.update({
+    where: { id: doc.id },
+    data: { series, number: await nextNumber(tx, ctx, series), issueDate: dbDate(todayISO(sale.occurredAt)), taxable, igv, total },
+  });
 }
 
 /**
@@ -151,8 +122,42 @@ async function signForTenant(tx: Tx, ctx: Ctx, payload: InvoiceDocument) {
  * cambia entre intentos y, si no se supo el resultado, se reenvía exactamente el mismo XML firmado.
  */
 export async function sendDocument(ctx: Ctx, docId: string): Promise<SendOutcome> {
-  need(ctx, 'settings.manage');
-  needFeature(ctx, 'sunat');
+  needFiscalAdmin(ctx);
+  const provider = chooseProvider().provider;
+  if (provider?.batches) {
+    const found = await withTenant(ctx.tenantId, async (tx) => {
+      const doc = await tx.electronicDocument.findFirst({ where: { tenantId: ctx.tenantId, id: docId } });
+      if (!doc) throw notFound('Comprobante');
+      return doc.series === null ? ensureNumbered(tx, ctx, doc) : doc;
+    });
+    if (isBoletaFamily(found)) return sendThroughSummary(ctx, found);
+  }
+  return sendSingle(ctx, docId);
+}
+
+const outcomeOf = (ctx: Ctx, id: string, sent: boolean) => withTenant(ctx.tenantId, async (tx) => {
+  const d = await tx.electronicDocument.findFirstOrThrow({ where: { tenantId: ctx.tenantId, id } });
+  return { id, status: d.status, detail: d.detail, sent } satisfies SendOutcome;
+});
+
+/** Una boleta (o su nota) se informa en un Resumen Diario, aunque sea ella sola. */
+async function sendThroughSummary(ctx: Ctx, doc: { id: string; status: string; detail: string; batchId: string | null }): Promise<SendOutcome> {
+  if (FINAL.includes(doc.status)) return { id: doc.id, status: doc.status, detail: doc.detail, sent: false };
+  if (doc.batchId) {
+    await sendThenPoll(ctx, doc.batchId);
+    return outcomeOf(ctx, doc.id, true);
+  }
+  const created = await createSummaries(ctx, { includeToday: true, only: [doc.id] });
+  if (created.blocked) {
+    await withTenant(ctx.tenantId, (tx) => tx.electronicDocument.updateMany({ where: { tenantId: ctx.tenantId, id: doc.id }, data: { detail: created.blocked } }));
+    return outcomeOf(ctx, doc.id, false);
+  }
+  for (const id of created.ids) await sendThenPoll(ctx, id);
+  const result = await outcomeOf(ctx, doc.id, false);
+  return { ...result, sent: ACCEPTED.includes(result.status) || result.status === 'REJECTED' || result.status === 'IN_BATCH' };
+}
+
+async function sendSingle(ctx: Ctx, docId: string): Promise<SendOutcome> {
   const choice = chooseProvider();
 
   // Fase 1: reservar el envío y firmar (transacción corta; la llamada de red va fuera).
@@ -161,34 +166,35 @@ export async function sendDocument(ctx: Ctx, docId: string): Promise<SendOutcome
     let doc = await tx.electronicDocument.findFirst({ where: { tenantId: ctx.tenantId, id: docId } });
     if (!doc) throw notFound('Comprobante');
     const skip = (status: string, detail: string) => ({ skip: { id: docId, status, detail, sent: false } satisfies SendOutcome });
-    if (FINAL.includes(doc.status)) return skip(doc.status, doc.detail);
+    if (FINAL.includes(doc.status) || doc.status === 'IN_BATCH') return skip(doc.status, doc.detail);
     if (doc.status === 'SENDING' && doc.lastAttemptAt && Date.now() - doc.lastAttemptAt.getTime() < SENDING_TIMEOUT_MS) throw conflict('El comprobante se está enviando');
-
-    const sale = await tx.sale.findFirstOrThrow({ where: { tenantId: ctx.tenantId, id: doc.saleId }, select: { status: true } });
-    if (sale.status === 'VOIDED') {
-      const unknown = doc.attempts > 0 && doc.xmlLocked;
-      const status = unknown ? 'ERROR' : 'VOIDED';
-      const detail = unknown ? 'La venta se anuló y no se sabe si el envío anterior llegó: verifícalo en SUNAT.' : 'No se envió: la venta fue anulada.';
-      await tx.electronicDocument.update({ where: { id: doc.id }, data: { status, detail, nextAttemptAt: null } });
-      return skip(status, detail);
-    }
-
-    const environment = (await tx.sunatConfig.findUnique({ where: { tenantId: ctx.tenantId } }))?.environment === 'PRODUCCION' ? 'PRODUCCION' as const : 'BETA' as const;
-    const facts = fiscalStatus(await loadFiscalFacts(tx, ctx));
-    const blockedBy = !facts.ready ? facts.message : !choice.provider ? choice.reason : choice.provider.blocked?.(environment) ?? '';
     const block = async (reason: string) => {
       await tx.electronicDocument.update({ where: { id: docId }, data: { detail: reason } });
       return skip(doc!.status, reason);
     };
-    if (blockedBy) return block(blockedBy);
-    // En soporte se prueba en Beta: emitir comprobantes reales en nombre del negocio le corresponde al propio negocio.
-    if (ctx.support && environment === 'PRODUCCION') return block('En modo soporte no se envían comprobantes a Producción: lo hace el propio negocio.');
 
-    if (doc.series === null || doc.number === null) {
-      // Fila de una versión anterior: se numera ahora.
-      const series = await seriesFor(tx, ctx, doc.docType === '01' ? 'FACTURA' : 'BOLETA');
-      doc = await tx.electronicDocument.update({ where: { id: doc.id }, data: { series, number: await nextNumber(tx, ctx, series) } });
+    if (doc.docType === '07') {
+      const original = await tx.electronicDocument.findFirst({ where: { tenantId: ctx.tenantId, id: doc.refDocumentId ?? '' }, select: { status: true } });
+      if (!original || original.status === 'REJECTED' || original.status === 'VOIDED') {
+        await tx.electronicDocument.update({ where: { id: doc.id }, data: { status: 'VOIDED', detail: 'No se envía: el comprobante original no fue aceptado.', nextAttemptAt: null } });
+        return skip('VOIDED', 'No se envía: el comprobante original no fue aceptado.');
+      }
+      if (!ACCEPTED.includes(original.status)) return block('Se enviará cuando el comprobante original esté aceptado.');
+    } else {
+      const sale = await tx.sale.findFirstOrThrow({ where: { tenantId: ctx.tenantId, id: doc.saleId }, select: { status: true } });
+      // Venta anulada que nunca salió: no se declara. Si pudo haber llegado, se aclara reenviando lo mismo y luego se anula.
+      if (sale.status === 'VOIDED' && !(doc.attempts > 0 && doc.xmlLocked)) {
+        await tx.electronicDocument.update({ where: { id: doc.id }, data: { status: 'VOIDED', detail: 'No se envió: la venta fue anulada.', nextAttemptAt: null } });
+        return skip('VOIDED', 'No se envió: la venta fue anulada.');
+      }
     }
+
+    const environment = (await tx.sunatConfig.findUnique({ where: { tenantId: ctx.tenantId }, select: { environment: true } }))?.environment === 'PRODUCCION' ? 'PRODUCCION' as const : 'BETA' as const;
+    const facts = fiscalStatus(await loadFiscalFacts(tx, ctx));
+    const blockedBy = !facts.ready ? facts.message : !choice.provider ? choice.reason : choice.provider.blocked?.(environment) || supportBlock(ctx, environment);
+    if (blockedBy) return block(blockedBy);
+
+    if (doc.series === null || doc.number === null) doc = await ensureNumbered(tx, ctx, doc);
 
     const provider = choice.provider!;
     const submission: Submission = {};
@@ -196,12 +202,12 @@ export async function sendDocument(ctx: Ctx, docId: string): Promise<SendOutcome
     try {
       payload = await buildPayload(tx, ctx, doc.id);
       if (provider.signs) {
+        const loaded = await loadIssuer(tx, ctx);
         // Si pudo haber llegado a SUNAT, se reenvían los mismos bytes; si no, se genera con los datos actuales.
-        submission.signed = doc.xmlLocked && doc.xml && doc.xmlName && doc.hash ? { name: doc.xmlName, xml: doc.xml, hash: doc.hash } : await signForTenant(tx, ctx, payload);
-      }
-      if (provider.mode === 'sunat') {
-        const config = await tx.sunatConfig.findUniqueOrThrow({ where: { tenantId: ctx.tenantId } });
-        submission.sol = { username: `${config.ruc}${config.solUser}`, password: decryptSecret(config.solPasswordEnc) };
+        submission.signed = doc.xmlLocked && doc.xml && doc.xmlName && doc.hash
+          ? { name: doc.xmlName, xml: doc.xml, hash: doc.hash }
+          : loaded.sign(sunatFileName(payload), payload.type === '07' ? buildCreditNoteXml(payload) : buildInvoiceXml(payload));
+        if (provider.mode === 'sunat') submission.sol = loaded.sol();
       }
     } catch (e) {
       if (!(e instanceof AppError)) console.error(e);
@@ -257,6 +263,7 @@ export async function sendDocument(ctx: Ctx, docId: string): Promise<SendOutcome
       },
     });
     await audit(tx, ctx, 'fiscal.send', 'ElectronicDocument', docId, { label, outcome: result.outcome, cdrCode: result.cdrCode, simulated: result.simulated, environment: prepared.payload.environment, attempts });
+    await afterResult(tx, ctx, docId, result.outcome !== 'REJECTED');
     if (result.outcome === 'REJECTED') {
       await notice(tx, ctx.tenantId, 'FISCAL_REJECTED', `El comprobante ${label} fue rechazado: ${detail}`, null, { documentId: docId });
     }
@@ -264,45 +271,79 @@ export async function sendDocument(ctx: Ctx, docId: string): Promise<SendOutcome
   });
 }
 
-/** Procesa los comprobantes en cola, los que ya pueden reintentarse y los envíos que quedaron a medias. */
-export async function dispatchPending(ctx: Ctx, limit = 20) {
-  need(ctx, 'settings.manage');
-  needFeature(ctx, 'sunat');
+/**
+ * Procesa todo lo pendiente de un negocio: tickets abiertos, comprobantes individuales, resúmenes y bajas.
+ * La tarea programada usa `includeToday: false` para dejar las boletas del día en curso para el siguiente resumen.
+ */
+export async function dispatchPending(ctx: Ctx, limit = 20, options: { includeToday?: boolean; budgetMs?: number } = {}) {
+  needFiscalAdmin(ctx);
+  const deadline = Date.now() + (options.budgetMs ?? 45_000);
+  const withBatches = !!chooseProvider().provider?.batches;
+  const batches: BatchOutcome[] = [];
+  let blocked = '';
+  if (withBatches) {
+    batches.push(...await processOpenBatches(ctx, deadline));
+    // Boletas de versiones anteriores sin numerar: se completan para que entren en un resumen.
+    await withTenant(ctx.tenantId, async (tx) => {
+      const legacy = await tx.electronicDocument.findMany({ where: { tenantId: ctx.tenantId, docType: '03', series: null, status: 'QUEUED' }, orderBy: { createdAt: 'asc' }, take: 100 });
+      for (const doc of legacy) await ensureNumbered(tx, ctx, doc);
+    });
+  }
+
   const ids = await withTenant(ctx.tenantId, (tx) => tx.electronicDocument.findMany({
     where: {
-      tenantId: ctx.tenantId,
+      tenantId: ctx.tenantId, batchId: null,
       OR: [
         { status: 'QUEUED' },
         // Sin fecha de próximo intento = agotado o requiere revisión: solo reintento manual.
         { status: 'ERROR', nextAttemptAt: { lte: new Date() } },
         { status: 'SENDING', lastAttemptAt: { lt: new Date(Date.now() - SENDING_TIMEOUT_MS) } },
       ],
+      // Con resúmenes disponibles, las boletas y sus notas no van una a una.
+      ...(withBatches ? { NOT: { OR: [{ docType: '03' }, { docType: '07', series: { startsWith: 'B' } }] } } : {}),
     },
     orderBy: { createdAt: 'asc' }, take: Math.min(limit, 100), select: { id: true },
   }));
   const results: SendOutcome[] = [];
   for (const { id } of ids) {
+    if (Date.now() > deadline) break;
     try { results.push(await sendDocument(ctx, id)); } catch (e) {
       if (!(e instanceof AppError)) throw e;
       results.push({ id, status: 'ERROR', detail: e.message, sent: false });
     }
   }
+
+  if (withBatches && Date.now() <= deadline) {
+    // Las bajas se generan después de enviar: así incluyen lo que se acaba de aceptar.
+    for (const create of [() => createSummaries(ctx, { includeToday: options.includeToday ?? true }), () => createVoided(ctx)]) {
+      const created = await create();
+      blocked ||= created.blocked;
+      for (const id of created.ids) if (Date.now() <= deadline) batches.push(await sendThenPoll(ctx, id));
+    }
+  }
   const mode = chooseProvider();
-  return { processed: results.length, sent: results.filter((r) => r.sent).length, results, providerReady: !!mode.provider, providerNote: mode.provider ? mode.provider.mode : mode.reason };
+  return {
+    processed: results.length + batches.length, sent: results.filter((r) => r.sent).length + batches.filter((b) => b.status !== 'ERROR' && b.status !== 'QUEUED').length,
+    results, batches, providerReady: !!mode.provider, providerNote: mode.provider ? blocked || mode.provider.mode : mode.reason,
+  };
 }
 
 export const documentIdInput = z.object({ id: z.string() });
 
 export async function listDocuments(ctx: Ctx) {
-  need(ctx, 'settings.manage');
-  needFeature(ctx, 'sunat');
+  needFiscalAdmin(ctx);
   return withTenant(ctx.tenantId, async (tx) => {
     const docs = await tx.electronicDocument.findMany({ where: { tenantId: ctx.tenantId }, orderBy: { createdAt: 'desc' }, take: 200, omit: { xml: true, cdr: true } });
     const withFiles = await tx.electronicDocument.findMany({ where: { tenantId: ctx.tenantId, id: { in: docs.map((d) => d.id) }, cdr: { not: null } }, select: { id: true } });
     const sales = await tx.sale.findMany({ where: { tenantId: ctx.tenantId, id: { in: docs.map((d) => d.saleId) } }, select: { id: true, series: true, number: true, status: true } });
+    const refs = await tx.electronicDocument.findMany({ where: { tenantId: ctx.tenantId, id: { in: docs.map((d) => d.refDocumentId).filter((x): x is string => !!x) } }, select: { id: true, series: true, number: true } });
+    const notes = await tx.electronicDocument.groupBy({ by: ['refDocumentId'], where: { tenantId: ctx.tenantId, refDocumentId: { in: docs.map((d) => d.id) }, status: { notIn: ['REJECTED', 'VOIDED'] } }, _sum: { total: true } });
     return docs.map((d) => {
       const sale = sales.find((s) => s.id === d.saleId);
+      const ref = refs.find((r) => r.id === d.refDocumentId);
       const stale = d.status === 'SENDING' && !!d.lastAttemptAt && Date.now() - d.lastAttemptAt.getTime() >= SENDING_TIMEOUT_MS;
+      const credited = Number(notes.find((n) => n.refDocumentId === d.id)?._sum.total ?? 0);
+      const accepted = ACCEPTED.includes(d.status) && d.docType !== '07';
       return {
         id: d.id, label: d.series && d.number ? formatDocNumber(d.series, d.number) : 'Sin numerar', docType: d.docType, status: d.status, detail: d.detail,
         buyerName: d.buyerName, buyerDocNumber: d.buyerDocNumber, total: Number(d.total), attempts: d.attempts, simulated: d.simulated,
@@ -310,6 +351,11 @@ export async function listDocuments(ctx: Ctx) {
         environment: d.providerMode === 'sunat' ? d.environment : null, hash: d.hash, hasXml: !!d.xmlName, hasCdr: withFiles.some((x) => x.id === d.id),
         canSend: d.status === 'QUEUED' || d.status === 'ERROR' || stale, saleVoided: sale?.status === 'VOIDED',
         sale: sale ? receiptNumber(sale.series, sale.number) : '',
+        refLabel: ref?.series && ref.number ? formatDocNumber(ref.series, ref.number) : null, reasonText: d.reasonText,
+        annulment: d.annulment, annulmentKind: d.annulmentKind,
+        canCredit: accepted && sale?.status !== 'VOIDED' && d.annulment === 'NONE' && Number(d.total) - credited > 0.004,
+        canAnnul: accepted && sale?.status === 'VOIDED' && (d.annulment === 'NONE' || d.annulment === 'FAILED'),
+        available: Math.round((Number(d.total) - credited) * 100) / 100,
       };
     });
   });
@@ -317,8 +363,7 @@ export async function listDocuments(ctx: Ctx) {
 
 /** XML firmado o constancia CDR de un comprobante: el emisor debe conservarlos. */
 export async function documentFile(ctx: Ctx, docId: string, kind: 'xml' | 'cdr') {
-  need(ctx, 'settings.manage');
-  needFeature(ctx, 'sunat');
+  needFiscalAdmin(ctx);
   const doc = await withTenant(ctx.tenantId, (tx) => tx.electronicDocument.findFirst({ where: { tenantId: ctx.tenantId, id: docId } }));
   if (!doc) throw notFound('Comprobante');
   if (kind === 'xml') {

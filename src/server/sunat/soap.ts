@@ -89,7 +89,7 @@ export function parseCdr(cdrZip: Buffer, expected: string): ProviderResult {
   const description = textOf(response, 'Description');
   const reference = find(response, 'DocumentReference');
   const id = (reference && textOf(reference, 'ID')) || textOf(response, 'ReferenceID');
-  const normalize = (v: string) => v.toUpperCase().replace(/-0+(?=\d)/, '-');
+  const normalize = (v: string) => v.toUpperCase().replace(/^([A-Z0-9]{4})-0+(?=\d)/, '$1-');
   if (id && normalize(id) !== normalize(expected)) throw new ProviderUnavailable(`La constancia corresponde a ${id}, no a ${expected}`);
   const observations = children(root, 'Note').map((n) => (n.textContent ?? '').trim()).filter(Boolean).slice(0, 50);
   const numeric = Number(code);
@@ -126,6 +126,40 @@ export async function getStatusCdr(url: string, sol: SolCredentials, doc: { ruc:
     return content ? parseCdr(Buffer.from(content, 'base64'), `${doc.series}-${doc.number}`) : null;
   } catch (e) {
     if (e instanceof RejectedByFault) return null;
+    throw e;
+  }
+}
+
+/** Envío asíncrono (resumen diario o comunicación de baja): SUNAT devuelve un ticket. */
+export async function sendSummary(url: string, sol: SolCredentials, name: string, xml: string, timeoutMs = 30_000): Promise<string> {
+  const zip = zipSingle(`${name}.xml`, Buffer.from(xml, 'utf8')).toString('base64');
+  try {
+    const doc = await call(url, 'urn:sendSummary', sol, `<ser:sendSummary><fileName>${name}.zip</fileName><contentFile>${zip}</contentFile></ser:sendSummary>`, timeoutMs);
+    const ticket = textOf(doc, 'ticket');
+    if (!/^[A-Za-z0-9-]{1,40}$/.test(ticket)) throw new ProviderUnavailable('SUNAT no devolvió un ticket');
+    return ticket;
+  } catch (e) {
+    // Un rechazo en el propio envío no genera ticket: el contenido debe corregirse.
+    if (e instanceof RejectedByFault) throw new ProviderRejectedXml(e.message);
+    throw e;
+  }
+}
+
+/** Consulta un ticket. «PENDING» mientras SUNAT lo procesa (statusCode 98); 0 o 99 traen la constancia. */
+export async function getStatus(url: string, sol: SolCredentials, ticket: string, expected: string, timeoutMs = 30_000): Promise<ProviderResult | 'PENDING'> {
+  try {
+    const doc = await call(url, 'urn:getStatus', sol, `<ser:getStatus><ticket>${xmlText(ticket)}</ticket></ser:getStatus>`, timeoutMs);
+    const status = find(doc, 'status');
+    if (!status) throw new ProviderUnavailable('SUNAT no devolvió el estado del ticket');
+    const code = Number(textOf(status, 'statusCode'));
+    if (code === 98) return 'PENDING';
+    const content = textOf(status, 'content');
+    if (!content) throw new ProviderUnavailable(`SUNAT procesó el ticket ${ticket} (código ${code}) sin devolver constancia`);
+    const result = parseCdr(Buffer.from(content, 'base64'), expected);
+    // 99 = procesado con errores: aunque la constancia no lo indique, no se da por aceptado.
+    return code === 99 && result.outcome !== 'REJECTED' ? { ...result, outcome: 'REJECTED' } : result;
+  } catch (e) {
+    if (e instanceof RejectedByFault) return rejected(e);
     throw e;
   }
 }

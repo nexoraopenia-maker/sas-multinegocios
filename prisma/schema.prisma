@@ -653,6 +653,15 @@ model SunatConfig {
   ubigeo          String   @default("")
   /// Correo de contacto fiscal del emisor (va en el XML y para avisos).
   contactEmail    String   @default("")
+  /// Series de las notas de crédito: F... para facturas, B... para boletas.
+  facturaCreditSeries String @default("FC01")
+  boletaCreditSeries  String @default("BC01")
+  /// Envío automático por la tarea programada (cron). Apagado hasta que el negocio lo active.
+  autoSend        Boolean  @default(false)
+  /// Candado de la tarea programada (evita dos ejecuciones a la vez sobre el mismo negocio) y su último resultado.
+  cronLockUntil   DateTime?
+  lastCronAt      DateTime?
+  lastCronResult  String   @default("")
   updatedAt       DateTime @updatedAt
 }
 
@@ -661,8 +670,23 @@ model ElectronicDocument {
   tenantId  String
   saleId    String
   branchId  String?
-  /// 01 factura | 03 boleta
+  /// 01 factura | 03 boleta | 07 nota de crédito
   docType   String
+  /// Origen único del documento: sale:<venta> | return:<devolución> | void:<venta> | manual:<id>. Evita duplicados.
+  originKey String?
+  /// Nota de crédito: documento que modifica, motivo (catálogo 09) y líneas declaradas.
+  refDocumentId String?
+  reasonCode    String?
+  reasonText    String   @default("")
+  lines         Json?
+  /// Anulación del comprobante: NONE | PENDING | SENT | DONE | FAILED, por BAJA, RESUMEN o NOTA_CREDITO. El original no se borra.
+  annulment       String    @default("NONE")
+  annulmentKind   String?
+  annulmentReason String    @default("")
+  annulmentAt     DateTime?
+  /// Resumen en el que espera resultado; `solo` = debe informarse en un resumen propio (el anterior fue rechazado).
+  batchId String?
+  solo    Boolean @default(false)
   /// Serie y correlativo asignados al encolar (null solo en filas de versiones anteriores: se numeran al enviar).
   series    String?
   number    Int?
@@ -676,7 +700,7 @@ model ElectronicDocument {
   taxable        Decimal  @default(0) @db.Decimal(12, 2)
   igv            Decimal  @default(0) @db.Decimal(12, 2)
   total          Decimal  @default(0) @db.Decimal(12, 2)
-  /// QUEUED | SENDING | ACCEPTED | ACCEPTED_OBS | REJECTED | ERROR | VOIDED (venta anulada antes de enviar; SENT: versiones anteriores)
+  /// QUEUED (pendiente) | SENDING | IN_BATCH (en un resumen, esperando su CDR) | ACCEPTED | ACCEPTED_OBS (observado) | REJECTED | ERROR | VOIDED (venta anulada antes de enviar; SENT: versiones anteriores)
   status    String   @default("QUEUED")
   detail    String   @default("")
   attempts       Int       @default(0)
@@ -704,9 +728,59 @@ model ElectronicDocument {
   createdAt DateTime @default(now())
   updatedAt DateTime @default(now()) @updatedAt
 
-  @@unique([tenantId, saleId])
+  @@unique([tenantId, originKey])
   @@unique([tenantId, series, number])
+  @@index([tenantId, saleId])
   @@index([tenantId, status, nextAttemptAt])
+  @@index([tenantId, annulment])
+}
+
+/// Envío asíncrono a SUNAT: Resumen Diario de boletas (RC) o Comunicación de Baja (RA). Se sigue por su ticket.
+model ElectronicBatch {
+  id            String    @id @default(uuid())
+  tenantId      String
+  /// SUMMARY (RC) | VOID (RA)
+  kind          String
+  /// RC-AAAAMMDD-N | RA-AAAAMMDD-N
+  name          String
+  /// Fecha de emisión de los comprobantes incluidos.
+  referenceDate DateTime  @db.Date
+  issueDate     DateTime  @db.Date
+  /// QUEUED | SENDING | PENDING (con ticket) | ACCEPTED | ACCEPTED_OBS | REJECTED | ERROR
+  status        String    @default("QUEUED")
+  ticket        String?
+  detail        String    @default("")
+  attempts      Int       @default(0)
+  lastAttemptAt DateTime?
+  nextAttemptAt DateTime?
+  cdrCode       String?
+  cdrMessage    String?
+  observations  Json      @default("[]")
+  environment   String
+  providerMode  String
+  simulated     Boolean   @default(false)
+  xml           String
+  hash          String    @default("")
+  cdr           String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @default(now()) @updatedAt
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, name])
+  @@index([tenantId, status])
+}
+
+model ElectronicBatchLine {
+  id         String @id @default(uuid())
+  tenantId   String
+  batchId    String
+  documentId String
+  /// ADD (informar) | VOID (anular)
+  action     String
+  line       Int
+
+  @@unique([tenantId, batchId, documentId])
+  @@index([tenantId, documentId])
 }
 
 /// Cuenta por cobrar de una venta al crédito. Los abonos son `Payment` con collection = true.

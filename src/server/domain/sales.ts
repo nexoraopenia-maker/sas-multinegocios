@@ -5,13 +5,15 @@ import { variantLabel } from '@/shared/snapshot';
 import type { AttributeValues } from '@/shared/attributes';
 import type { Payload } from '@/shared/operations';
 import { receiptNumber } from '@/shared/codes';
+import { todayISO } from '@/shared/stock';
 import { FISCAL_DOCS } from '@/shared/fiscal';
 import { audit } from '../audit';
 import { need, needBranch, needModule, type Ctx } from '../context';
 import { lock } from '../db';
 import { AppError, conflict, notFound } from '../errors';
 import { createSchedule, customerOverdue } from './credit';
-import { onSaleReversed, queueElectronicDocument } from './fiscal-emit';
+import { onSaleReversed } from './fiscal-annul';
+import { queueElectronicDocument } from './fiscal-emit';
 import { addMovements, allocateOut, assertLot, getVariants, notice, type MovementInput } from './stock';
 import type { Handler } from './types';
 
@@ -68,7 +70,7 @@ export const createSale: Handler<'sale.create'> = async (tx, ctx, p, meta) => {
     if (!p.customer && !p.customerId) throw new AppError('La venta al crédito requiere un cliente');
     if (creditBalance < 0.01) throw new AppError('El pago cubre el total: registra la venta al contado');
     if (p.payments.some((x) => x.method === 'VOUCHER')) throw new AppError('No se combina un vale con una venta al crédito');
-    if (p.credit.dueDate && p.credit.dueDate < meta.time.toISOString().slice(0, 10)) throw new AppError('La fecha de vencimiento del crédito ya pasó');
+    if (p.credit.dueDate && p.credit.dueDate < todayISO(meta.time)) throw new AppError('La fecha de vencimiento del crédito ya pasó');
   } else if (Math.abs(paid - totals.total) > 0.001) throw new AppError(`Los pagos (${money(paid)}) no coinciden con el total (${money(totals.total)})`);
 
   for (const pay of p.payments.filter((x) => x.method === 'VOUCHER')) {
@@ -230,7 +232,7 @@ export const voidSale: Handler<'sale.void'> = async (tx, ctx, p, meta) => {
   }
   await tx.receivable.updateMany({ where: { tenantId: ctx.tenantId, saleId: sale.id }, data: { status: 'VOIDED', balance: 0 } });
   await tx.sale.update({ where: { id: sale.id }, data: { status: 'VOIDED', voidReason: p.reason, voidedBy: ctx.userId, voidedAt: meta.time } });
-  await onSaleReversed(tx, ctx, sale, 'void');
+  await onSaleReversed(tx, ctx, sale, { kind: 'void', reason: p.reason });
   await audit(tx, ctx, 'sale.void', 'Sale', sale.id, { reason: p.reason, total: Number(sale.total) });
   return { saleId: sale.id };
 };
@@ -293,7 +295,9 @@ export const returnSale: Handler<'sale.return'> = async (tx, ctx, p: Payload<'sa
       data: { tenantId: ctx.tenantId, saleId: sale.id, method: p.refundMethod, amount: -total, reference: 'Devolución', cashSessionId, occurredAt: meta.time },
     });
   }
-  await onSaleReversed(tx, ctx, sale, 'return');
+  // Devolución total = se devolvió todo lo vendido (esta y las anteriores).
+  const full = (await tx.saleItem.findMany({ where: { tenantId: ctx.tenantId, saleId: sale.id } })).every((i) => Number(i.returnedQty) >= Number(i.quantity) - 0.0001);
+  await onSaleReversed(tx, ctx, sale, { kind: 'return', returnId: p.returnId, reason: p.reason, full, lines: lines as { variantId: string; description: string; quantity: number; amount: number }[] });
   await audit(tx, ctx, 'sale.return', 'Sale', sale.id, { total, reason: p.reason, refundMethod: p.refundMethod });
   return { returnId: p.returnId, total, voucherCode };
 };

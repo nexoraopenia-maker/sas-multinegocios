@@ -15,6 +15,9 @@ import { importProducts, importTemplate } from '../domain/import';
 import { checkPurchase, purchaseFile } from '../domain/purchases';
 import * as q from '../domain/queries';
 import { processOperation, registerDevice, type OpResult } from '../domain/sync';
+import { correctionInput, requestCorrection } from '../domain/fiscal-annul';
+import { batchFile, listBatches, sendThenPoll } from '../domain/fiscal-batches';
+import { assertCronSecret, runSunatCron } from '../domain/fiscal-cron';
 import { dispatchPending, documentFile, listDocuments, sendDocument } from '../domain/fiscal-emit';
 import { importOrderInput, listOrders, moveInput, moveOrder, saveOrder } from '../domain/imports';
 import { creditLimitInput, financeSummary, importsStatus, setCreditLimit } from '../domain/credit';
@@ -144,6 +147,13 @@ export const routes: Route[] = [
   { method: 'GET', path: 'sunat/documents/:id/cdr', handler: async ({ ctx, params }) => { const f = await documentFile(ctx, params.id, 'cdr'); return file(f.data, f.type, f.name); } },
   { method: 'POST', path: 'sunat/documents/:id/send', handler: async ({ ctx, params }) => sendDocument(ctx, params.id) },
   { method: 'POST', path: 'sunat/dispatch', handler: async ({ ctx }) => dispatchPending(ctx) },
+  { method: 'POST', path: 'sunat/documents/:id/correction', handler: async ({ req, ctx, params }) => requestCorrection(ctx, params.id, await body(req, correctionInput)) },
+  { method: 'GET', path: 'sunat/batches', handler: async ({ ctx }) => listBatches(ctx) },
+  { method: 'POST', path: 'sunat/batches/:id/retry', handler: async ({ ctx, params }) => sendThenPoll(ctx, params.id) },
+  { method: 'GET', path: 'sunat/batches/:id/xml', handler: async ({ ctx, params }) => { const f = await batchFile(ctx, params.id, 'xml'); return file(f.data, f.type, f.name); } },
+  { method: 'GET', path: 'sunat/batches/:id/cdr', handler: async ({ ctx, params }) => { const f = await batchFile(ctx, params.id, 'cdr'); return file(f.data, f.type, f.name); } },
+  // Tarea programada (sin sesión): se autentica con CRON_SECRET.
+  { method: 'GET', path: 'cron/sunat', access: 'public', handler: async ({ req }) => { assertCronSecret(req.headers.get('authorization')); return runSunatCron(); } },
 
   // ── Reportes y agente ──
   { method: 'GET', path: 'dashboard', module: 'dashboard', handler: async ({ ctx, query }) =>

@@ -8,6 +8,7 @@ interface CertificateDto { holder: string; issuer: string; serial: string; ruc: 
 interface SunatDto {
   configured: boolean; ruc: string; solUser: string; environment: 'BETA' | 'PRODUCCION'; boletaSeries: string; facturaSeries: string;
   legalName: string; defaultLegalName: string; address: string; ubigeo: string; contactEmail: string; suggestedEmail: string; queued: number;
+  facturaCreditSeries: string; boletaCreditSeries: string; autoSend: boolean; lastCronAt: string | null; lastCronResult: string; cronReady: boolean;
   certificate: CertificateDto | null; certificateError: string; delivery: { mode: 'off' | 'simulation' | 'sunat' | 'http'; note: string }; fiscal: FiscalStatus;
 }
 const DELIVERY: Record<SunatDto['delivery']['mode'], string> = {
@@ -16,7 +17,7 @@ const DELIVERY: Record<SunatDto['delivery']['mode'], string> = {
   sunat: 'Envío directo a SUNAT con tu certificado.',
   http: 'Envío a través de un proveedor (PSE/OSE).',
 };
-const EMPTY = { ruc: '', legalName: '', address: '', ubigeo: '', contactEmail: '', solUser: '', solPassword: '', certificateBase64: '', certificatePassword: '', environment: 'BETA', boletaSeries: 'B001', facturaSeries: 'F001' };
+const EMPTY = { ruc: '', legalName: '', address: '', ubigeo: '', contactEmail: '', solUser: '', solPassword: '', certificateBase64: '', certificatePassword: '', environment: 'BETA', boletaSeries: 'B001', facturaSeries: 'F001', boletaCreditSeries: 'BC01', facturaCreditSeries: 'FC01', autoSend: false };
 
 function CertificateCard({ title, c }: { title: string; c: CertificateDto }) {
   return (
@@ -40,7 +41,7 @@ export function SunatSettings() {
     if (!data) return;
     // Sin correo fiscal guardado se sugiere el de quien administra la cuenta; no se guarda hasta que se confirme.
     if (!data.configured) return setF((old) => ({ ...old, contactEmail: old.contactEmail || data.suggestedEmail }));
-    setF((old) => ({ ...old, ruc: data.ruc, legalName: data.legalName, contactEmail: data.contactEmail || data.suggestedEmail, address: data.address, ubigeo: data.ubigeo, solUser: data.solUser, environment: data.environment, boletaSeries: data.boletaSeries, facturaSeries: data.facturaSeries }));
+    setF((old) => ({ ...old, ruc: data.ruc, legalName: data.legalName, contactEmail: data.contactEmail || data.suggestedEmail, address: data.address, ubigeo: data.ubigeo, solUser: data.solUser, environment: data.environment, boletaSeries: data.boletaSeries, facturaSeries: data.facturaSeries, boletaCreditSeries: data.boletaCreditSeries, facturaCreditSeries: data.facturaCreditSeries, autoSend: data.autoSend }));
   }, [data]);
 
   const set = (patch: Partial<typeof EMPTY>) => setF((old) => ({ ...old, ...patch }));
@@ -101,6 +102,14 @@ export function SunatSettings() {
         <Field label="Serie de boletas" hint="B + 3 caracteres"><input required pattern="B[A-Za-z0-9]{3}" value={f.boletaSeries} onChange={(e) => set({ boletaSeries: e.target.value.toUpperCase() })} /></Field>
         <Field label="Serie de facturas" hint="F + 3 caracteres"><input required pattern="F[A-Za-z0-9]{3}" value={f.facturaSeries} onChange={(e) => set({ facturaSeries: e.target.value.toUpperCase() })} /></Field>
       </div>
+      <div className="grid2">
+        <Field label="Serie de notas de boletas" hint="B + 3 caracteres, distinta de la de boletas"><input required pattern="B[A-Za-z0-9]{3}" value={f.boletaCreditSeries} onChange={(e) => set({ boletaCreditSeries: e.target.value.toUpperCase() })} /></Field>
+        <Field label="Serie de notas de facturas" hint="F + 3 caracteres, distinta de la de facturas"><input required pattern="F[A-Za-z0-9]{3}" value={f.facturaCreditSeries} onChange={(e) => set({ facturaCreditSeries: e.target.value.toUpperCase() })} /></Field>
+      </div>
+      <label className="check">
+        <input type="checkbox" checked={f.autoSend} onChange={(e) => set({ autoSend: e.target.checked })} />
+        <span>Envío automático<small>La tarea programada del servidor envía facturas, resúmenes de boletas y bajas. Sin activarlo, solo se envía con «Enviar pendientes».{data && !data.cronReady && ' La tarea aún no está configurada en el servidor.'}</small></span>
+      </label>
       <Field label="Entorno de SUNAT" hint="Usa series distintas para las pruebas y para producción">
         <select value={f.environment} onChange={(e) => set({ environment: e.target.value })}>
           <option value="BETA">Beta (pruebas / homologación) · sin valor tributario</option>

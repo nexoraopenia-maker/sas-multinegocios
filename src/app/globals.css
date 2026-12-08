@@ -31,6 +31,8 @@ input[readonly] { opacity: .75; }
 .row { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; margin: .4rem 0; }
 .row.nowrap { flex-wrap: nowrap; } .row.between { justify-content: space-between; } .row.end-align { align-items: flex-end; }
 .grow { flex: 1; min-width: 0; }
+/* Texto largo junto a botones: en pantallas angostas los botones bajan de línea en vez de aplastarlo. */
+.grow.roomy { flex-basis: 16rem; overflow-wrap: anywhere; }
 .stack { display: flex; flex-direction: column; gap: .7rem; align-items: stretch; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 1rem; margin: .4rem 0; }
 .narrow { width: 100%; max-width: 440px; }

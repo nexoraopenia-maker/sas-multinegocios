@@ -65,8 +65,17 @@ export function fiscalAmounts(items: { quantity: number; total: number }[]): { l
   return { lines, taxable: r2(lines.reduce((s, l) => s + l.taxable, 0)), igv: r2(lines.reduce((s, l) => s + l.igv, 0)), total: r2(lines.reduce((s, l) => s + l.total, 0)) };
 }
 
+export const DOC_TYPE_LABELS: Record<string, string> = { '01': 'Factura', '03': 'Boleta', '07': 'Nota de crédito' };
+const ANNULMENT_KINDS: Record<string, string> = { BAJA: 'comunicación de baja', RESUMEN: 'resumen diario', NOTA_CREDITO: 'nota de crédito' };
+
+/** Texto del estado de anulación de un comprobante ('' si no tiene). */
+export function annulmentLabel(state: string, kind: string | null): string {
+  const by = kind ? ` (${ANNULMENT_KINDS[kind] ?? kind})` : '';
+  return state === 'PENDING' ? `Anulación pendiente${by}` : state === 'SENT' ? `Anulación enviada${by}` : state === 'DONE' ? `ANULADO${by}` : state === 'FAILED' ? `Anulación rechazada${by}` : '';
+}
+
 export const formatDocNumber = (series: string, number: number) => `${series}-${String(number).padStart(8, '0')}`;
 
 export const DOC_STATUS_LABELS: Record<string, string> = {
-  QUEUED: 'En cola', SENDING: 'Enviando', ACCEPTED: 'Aceptado', ACCEPTED_OBS: 'Aceptado con observaciones', REJECTED: 'Rechazado', ERROR: 'Error', VOIDED: 'No enviado (venta anulada)', SENT: 'Enviado',
+  QUEUED: 'Pendiente', SENDING: 'Enviando', IN_BATCH: 'En resumen · pendiente de CDR', PENDING: 'Pendiente de CDR', ACCEPTED: 'Aceptado', ACCEPTED_OBS: 'Observado', REJECTED: 'Rechazado', ERROR: 'Error', VOIDED: 'No enviado', SENT: 'Enviado',
 };

@@ -151,7 +151,7 @@ Fecha de construcción: 2026-11-26. Las fases se ejecutaron seguidas; aquí se r
 ## Pipeline de emisión electrónica e Importaciones (2026-12-02)
 
 ### Emisión (Boleta y Factura)
-> Actualizado el 2026-12-05: el XML, la firma y el envío directo ya existen (ver «Envío directo a SUNAT» al final). Lo que sigue describe la tubería, que no cambió salvo lo indicado allí.
+> Actualizado el 2026-12-05: el XML, la firma y el envío directo ya existen (ver «Envío directo a SUNAT»). Actualizado el 2026-12-07: ya hay tarea programada, resumen diario, bajas y notas de crédito (ver «Envío automático, anulación y notas de crédito» al final).
 
 - **Alcance real:** queda construida y probada la **tubería** de emisión: validación del comprador, serie y correlativo, importes, cola, envío por un proveedor configurable, estados, constancia (CDR), observaciones y reintentos seguros. **No se implementó** la generación del XML UBL 2.1, su firma con el `.pfx` del negocio ni el envío SOAP directo a SUNAT: exigirían librerías de firma XML y de lectura de PKCS#12 (no listadas) y no pueden probarse sin credenciales de SUNAT. Hasta entonces, el envío real depende de un **PSE/OSE por HTTP** que genera, firma y envía el comprobante. Con el proveedor apagado, todo queda en cola.
 - **Modo por entorno (`SUNAT_MODE`):** `off` (por defecto; no envía, el comprobante sigue en cola y lo dice), `simulation` (respuesta falsa «aceptado», marcada `SIMULADO · sin valor tributario`; en producción exige `SUNAT_ALLOW_SIMULATION=true`) y `http` (`SUNAT_HTTP_URL` HTTPS y `SUNAT_HTTP_TOKEN`; `http://localhost` solo fuera de producción). Se lee en cada envío.
@@ -194,6 +194,7 @@ Fecha de construcción: 2026-11-26. Las fases se ejecutaron seguidas; aquí se r
 - **Correcciones a la tubería del 2026-12-02:** (1) una venta anulada antes de enviarse ya no se envía (estado `VOIDED`); anular o devolver una venta que SUNAT ya tiene avisa al supervisor (`FISCAL_REVERSAL`); (2) los comprobantes con reintentos agotados ya no se vuelven a tomar en «Enviar pendientes» (solo reintento manual); (3) un envío que quedó a medias (`SENDING` de más de 5 min) ahora se recupera desde la pantalla.
 
 ### Pendiente
+> El resumen diario, la comunicación de baja, las notas de crédito y el despacho automático se implementaron el 2026-12-07.
 - **No probado contra SUNAT real** (ni Beta): exige credenciales y certificado del negocio. Probar en Beta antes de Producción.
 - Resumen diario de boletas, comunicación de baja, notas de crédito/débito, plazos de envío, despacho automático (cron), exoneradas/inafectas/gratuitas, detracciones, percepciones, unidades distintas de NIU, moneda extranjera, representación impresa con QR y hash.
 - Las boletas y facturas aceptadas en Beta o en simulación son definitivas en este sistema: usar series de prueba distintas de las de producción.
@@ -219,3 +220,34 @@ Fecha de construcción: 2026-11-26. Las fases se ejecutaron seguidas; aquí se r
 - **Auditoría:** `support.start` y `support.end` (con motivo: manual, cambio de cuenta, cierre de sesión, caducidad o cuenta inactiva) quedan en la auditoría del negocio y del SuperAdmin; todo lo que el dominio ya audita (p. ej. `sunat.configure`) se marca automáticamente con `support: true` y el autor «correo (soporte)»; además cada **escritura** (`support.action`) y cada lectura de datos sensibles (`support.view`: SUNAT, configuración, usuarios, sucursales, reportes, compras) se registra **antes** de ejecutarse —no puede haber una acción sin constancia— guardando solo método y ruta, nunca el cuerpo (puede traer claves o certificados). Las lecturas comunes no se registran.
 - **Interfaz:** banner fijo «Modo Soporte · estás en <negocio> como <correo> · termina a las <hora>» con «Salir de soporte» (su altura reserva el espacio también en celular); menú acotado, sin «Cerrar sesión», sin pestaña Usuarios ni «Cambiar mi contraseña». Al salir se borran del navegador los datos descargados del negocio (IndexedDB), para no dejar copias ni mezclar cuentas.
 - **Pendiente:** el cliente no ve un historial de accesos de soporte (la auditoría es del SuperAdmin); no hay aviso previo al cliente ni consentimiento explícito; los registros solo se leen en `/super/auditoria`.
+
+## Envío automático, anulación y notas de crédito (2026-12-07)
+
+### Esquema (migración `20261209000000_sunat_cron_annulment`)
+- `ElectronicDocument` admite el tipo `07` y deja de ser único por venta: la unicidad es por **origen** (`originKey`: `sale:`, `return:`, `void:`, `manual:`), que hace idempotente cada creación. Guarda la nota (referencia, motivo, líneas) y la anulación (`NONE → PENDING → SENT → DONE | FAILED`).
+- Tablas nuevas `ElectronicBatch` y `ElectronicBatchLine` (RLS, sin `DELETE`, en el respaldo). `SunatConfig`: series de notas (`FC01`, `BC01`), `autoSend` (apagado) y estado de la tarea.
+- **Aplicar antes que el código:** al encolar se escribe `originKey`.
+
+### Envío
+- **Facturas y sus notas:** `sendBill`. **Boletas y sus notas:** Resumen Diario (`sendSummary` → ticket → `getStatus`); *Enviar* en una boleta genera un resumen de una línea. Con proveedor PSE (`http`) todo va individual y no hay resúmenes ni bajas.
+- El XML de un resumen o baja se firma una sola vez; si no se sabe si llegó se reenvían **los mismos bytes**, nunca se genera otro. Un resumen rechazado con varias líneas libera sus documentos para informarlos **por separado** (uno defectuoso no arrastra a los demás). Un resumen generado para un entorno no se envía si el emisor cambió a otro.
+
+### Tarea programada
+- `GET /api/cron/sunat`, público en la tabla de rutas pero exige `CRON_SECRET` (comparación en tiempo constante; sin secreto de 16+ caracteres responde 503). La respuesta solo trae contadores.
+- Candado por negocio (`cronLockUntil`, 5 min) además de los candados e idempotencia de cada documento. Identidad `cron@sistema` con un único permiso, visible en auditoría. Respeta función del SuperAdmin, estado de la cuenta, entorno del negocio y `SUNAT_ALLOW_PRODUCTION` (sin cambios).
+- El `autoSend` nace apagado. En soporte no se activa con Producción ni se registran correcciones en Producción.
+- Una vez al día en `vercel.json` por el límite del plan Hobby. Las boletas del día quedan para el resumen del día siguiente.
+
+### Anulación y corrección
+- La **venta** es la que mueve stock, caja y crédito (anulación o devolución); los documentos fiscales nunca mueven inventario.
+- Anulación: sin enviar → `VOIDED`; aceptado dentro de **7 días calendario desde la aceptación** → baja (factura) o resumen con estado 3 (boleta); fuera de plazo, baja rechazada o con notas previas → nota de crédito (por el total, o **solo por el saldo** con motivo 09). Devolución → nota 06 (total) o 07 (por ítem). Corrección manual de importe → nota 09, con tope en lo que queda por acreditar.
+- Una nota solo se envía cuando su comprobante está aceptado y se descarta si este es rechazado.
+- Errores en los datos del comprador: anular y volver a vender (no se emite el motivo 02).
+
+### Corrección incidental
+- La validación de vencimiento del crédito comparaba con la fecha UTC y, desde las 7 p. m. de Lima, rechazaba un vencimiento del mismo día.
+
+### Fuentes y límites
+- Plazo de baja: https://orientacion.sunat.gob.pe/3529-operatividad. Estructura de resumen y baja: plantillas de Greenter. Crons: documentación de Vercel.
+- La factura, la boleta y la nota de crédito **validan contra el XSD oficial UBL 2.1**. El resumen y la baja usan esquemas propios de SUNAT que **no se validaron**; nada se ha probado contra SUNAT real.
+- Pendiente: series por sucursal (hoy son por emisor), nota de débito, disparo automático al vender, aviso de plazos por vencer, representación impresa con QR, exoneradas/inafectas, moneda extranjera.
