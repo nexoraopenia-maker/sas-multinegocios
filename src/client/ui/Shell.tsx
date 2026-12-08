@@ -1,10 +1,11 @@
 'use client';
 import { usePathname } from 'next/navigation';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { MODULE_DISABLED_MESSAGE, pageEnabled, type ModuleKey } from '@/shared/modules';
 import type { Permission } from '@/shared/permissions';
 import { ROLE_LABELS } from '@/shared/permissions';
-import { StoreProvider, useStore } from '../store';
+import { api, OfflineError } from '../api';
+import { clearLocalBusinessData, StoreProvider, useStore } from '../store';
 
 type NavItem = { href: string; label: string; icon: string; show?: Permission[]; feature?: 'multiBranch' | 'aiAgent' | 'sunat'; module?: ModuleKey };
 const NAV: NavItem[] = [
@@ -41,6 +42,42 @@ function SyncBadge() {
   return <a href="/app/sync" className={`status ${state}`} role="status"><i aria-hidden />{text}</a>;
 }
 
+/** Banner fijo del modo soporte: deja claro en qué negocio se actúa y permite volver al panel SuperAdmin. */
+function SupportBanner({ tenantName, actorEmail, expiresAt }: { tenantName: string; actorEmail: string; expiresAt: string }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const box = useRef<HTMLDivElement>(null);
+  // El contenido se desplaza según la altura real del banner (en celulares ocupa varias líneas).
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const apply = () => document.documentElement.style.setProperty('--support-h', `${el.offsetHeight}px`);
+    apply();
+    const watch = new ResizeObserver(apply);
+    watch.observe(el);
+    return () => { watch.disconnect(); document.documentElement.style.removeProperty('--support-h'); };
+  }, []);
+  const until = new Date(expiresAt).toLocaleTimeString('es-PE', { timeZone: 'America/Lima', hour: '2-digit', minute: '2-digit' });
+  const exit = async () => {
+    setBusy(true); setError('');
+    try {
+      await api('support/exit', { body: {} });
+      await clearLocalBusinessData();
+      location.href = '/super';
+    } catch (e) {
+      setBusy(false);
+      setError(e instanceof OfflineError ? 'Sin conexión: no se puede salir de soporte ahora.' : 'No se pudo salir de soporte. Inténtalo de nuevo.');
+    }
+  };
+  return (
+    <div ref={box} className="support-banner no-print" role="status" aria-live="polite">
+      <span><b>Modo Soporte</b> · estás en <b>{tenantName}</b> como {actorEmail} · termina a las {until}</span>
+      {error && <span className="support-error">{error}</span>}
+      <button type="button" className="btn" disabled={busy} onClick={() => void exit()}>{busy ? 'Saliendo…' : 'Salir de soporte'}</button>
+    </div>
+  );
+}
+
 function Frame({ children }: { children: ReactNode }) {
   const { user, branchId, setBranch, view, can, logout, authNeeded, syncError } = useStore();
   const path = usePathname();
@@ -54,11 +91,13 @@ function Frame({ children }: { children: ReactNode }) {
     </a>
   );
   return (
-    <div className="shell">
+    <>
+    {user.support && <SupportBanner tenantName={user.tenantName} actorEmail={user.support.actorEmail} expiresAt={user.support.expiresAt} />}
+    <div className={`shell ${user.support ? 'has-support' : ''}`}>
       <aside className={`side no-print ${open ? 'open' : ''}`}>
-        <div className="brand"><b>{user.tenantName}</b><small>{user.name} · {ROLE_LABELS[user.role]}</small></div>
+        <div className="brand"><b>{user.tenantName}</b><small>{user.support ? `Soporte · ${user.support.actorEmail}` : `${user.name} · ${ROLE_LABELS[user.role]}`}</small></div>
         <nav>{items.map(link)}</nav>
-        <button className="btn ghost" onClick={() => void logout()}>Cerrar sesión</button>
+        {!user.support && <button className="btn ghost" onClick={() => void logout()}>Cerrar sesión</button>}
       </aside>
       {open && <button className="scrim no-print" aria-label="Cerrar menú" onClick={() => setOpen(false)} />}
       <div className="main">
@@ -78,6 +117,7 @@ function Frame({ children }: { children: ReactNode }) {
       </div>
       <nav className="bottom no-print">{quick.map(link)}<button onClick={() => setOpen(true)}><span aria-hidden>☰</span>Más</button></nav>
     </div>
+    </>
   );
 }
 

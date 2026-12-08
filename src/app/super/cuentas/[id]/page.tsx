@@ -4,6 +4,7 @@ import { FEATURE_LABELS } from '@/shared/features';
 import { MODULE_DEFS, MODULE_KEYS } from '@/shared/modules';
 import { ROLE_LABELS } from '@/shared/permissions';
 import { ActionForm } from '../../ActionForm';
+import { SupportForm } from '../../SupportForm';
 import { backupAction, deleteAction, featuresAction, passwordAction, resetAiAction, statusAction } from '../../actions';
 import { requireSuper } from '../../session';
 import { STATUS } from '../../status';
@@ -18,7 +19,10 @@ export default async function Account({ params }: { params: Promise<{ id: string
   const hidden = <input type="hidden" name="tenantId" value={a.id} />;
   return (
     <>
-      <h1>{a.name} <span className={`tag ${STATUS[a.status][0]}`}>{STATUS[a.status][1]}</span></h1>
+      <div className="row between">
+        <h1>{a.name} <span className={`tag ${STATUS[a.status][0]}`}>{STATUS[a.status][1]}</span></h1>
+        {a.status === 'ACTIVE' && <SupportForm tenantId={a.id} name={a.name} />}
+      </div>
       <div className="cards wide">
         <section className="card stack">
           <h2>Funciones y límites</h2>

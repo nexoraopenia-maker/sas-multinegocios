@@ -211,6 +211,10 @@ export async function saveSunat(ctx: Ctx, input: z.infer<typeof sunatInput>) {
   needFeature(ctx, 'sunat');
   if (input.certificateExpiresAt && input.certificateExpiresAt < todayISO()) throw new AppError('El certificado ya venció: carga uno vigente.', 400, 'BAD_CERTIFICATE');
   const current = await withTenant(ctx.tenantId, (tx) => tx.sunatConfig.findUnique({ where: { tenantId: ctx.tenantId } }));
+  // En soporte se configura y se prueba en Beta; pasar a Producción lo decide el propio negocio.
+  if (ctx.support && input.environment === 'PRODUCCION' && current?.environment !== 'PRODUCCION') {
+    throw new AppError('En modo soporte no se activa Producción: el cambio lo confirma el propio negocio.', 403, 'SUPPORT_RESTRICTED');
+  }
   // Datos básicos del emisor, también cuando la llamada no pasa por la API (el RUC lleva dígito verificador).
   if (!isValidRuc(input.ruc)) throw new AppError('El RUC no es válido (11 dígitos con dígito verificador).', 400, 'BAD_RUC');
   if (input.contactEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.contactEmail)) throw new AppError('El correo de contacto no es válido.', 400, 'BAD_EMAIL');

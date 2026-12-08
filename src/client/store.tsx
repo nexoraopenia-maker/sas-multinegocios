@@ -7,6 +7,11 @@ import { api, ApiError, errorText, OfflineError } from './api';
 import { kvDeletePrefix, kvGet, kvSet, kvUpdate, outboxAll, outboxDelete, outboxPut, saveSnapshot, type OutboxItem } from './idb';
 import { applyPending } from './local';
 
+/** Borra del navegador lo descargado de un negocio (al salir de soporte o cerrar sesión). */
+export async function clearLocalBusinessData() {
+  await Promise.all(['snapshot:', 'user', 'result:', 'branch:'].map((p) => kvDeletePrefix(p)));
+}
+
 export interface OpOutcome { id: string; state: 'applied' | 'queued'; result?: Record<string, unknown> }
 
 interface Store {
@@ -115,12 +120,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (!user || !branchId) return;
     const k = keys(user, branchId);
     let dev = await kvGet<DeviceDto>(k.device);
-    if (!dev) {
+    if (user.support) {
+      // Modo soporte: si ya terminó (salida o caducidad), se vuelve al panel y se retiran los datos locales del negocio.
+      const me = await api<{ user: SessionUser | null }>('auth/me');
+      if (!me.user) { await clearLocalBusinessData(); location.href = '/super'; return; }
+    }
+    // El soporte no es un punto de venta: no registra dispositivo ni consume series del negocio.
+    if (!dev && !user.support) {
       dev = await api<DeviceDto>('sync/device', { body: { deviceKey: deviceKey.current, branchId, name: deviceName() } });
       const fresh = dev;
       dev = await kvUpdate<DeviceDto>(k.device, (old) => old ?? fresh);
     }
-    setDevice(dev);
+    setDevice(dev ?? null);
     // 1) Enviar en orden lo pendiente.
     for (;;) {
       const pending = (await mine(user)).filter((i) => i.status === 'PENDING');

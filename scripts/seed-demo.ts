@@ -83,7 +83,7 @@ async function superAdminActor(): Promise<AuthInfo> {
   }
   return {
     userId: user.id, email: user.email, name: user.name, role: 'SUPERADMIN', tenantId: null,
-    mustChangePassword: user.mustChangePassword, sessionExpiresAt: new Date(Date.now() + 60_000), ctx: null, tenantName: '',
+    mustChangePassword: user.mustChangePassword, sessionExpiresAt: new Date(Date.now() + 60_000), ctx: null, tenantName: '', support: null,
   };
 }
 

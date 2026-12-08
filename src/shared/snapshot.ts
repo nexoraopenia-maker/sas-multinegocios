@@ -7,6 +7,8 @@ import type { Permission, Role } from './permissions';
 export interface SessionUser {
   id: string; name: string; email: string; role: Role; tenantId: string; tenantName: string;
   permissions: Permission[]; branchIds: string[]; features: Features; mustChangePassword: boolean; sessionExpiresAt: string;
+  /** Presente solo si el SuperAdmin está en modo soporte sobre este negocio. */
+  support?: { actorEmail: string; startedAt: string; expiresAt: string };
 }
 export interface BranchDto { id: string; code: string; name: string; address: string; active: boolean }
 export interface CategoryDto { id: string; name: string; tracksExpiry: boolean; attributes: AttributeDef[] }

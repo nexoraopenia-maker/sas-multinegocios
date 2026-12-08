@@ -1,5 +1,6 @@
 import { listAccounts } from '@/server/platform';
 import { BUSINESS_TYPES, type BusinessType } from '@/shared/attributes';
+import { SupportForm } from './SupportForm';
 import { requireSuper } from './session';
 import { STATUS } from './status';
 
@@ -24,7 +25,7 @@ export default async function Dashboard() {
       <h1>Cuentas</h1>
       <div className="cards">{stats.map(([label, value]) => <div key={label} className="stat static"><strong>{value}</strong><span>{label}</span></div>)}</div>
       <div className="table-wrap"><table>
-        <thead><tr><th>Negocio</th><th>Estado</th><th className="num">Usuarios</th><th className="num">Ventas 30d</th><th>Consumo IA / límite</th><th>Última sincronización</th><th className="num">Pendientes</th></tr></thead>
+        <thead><tr><th>Negocio</th><th>Estado</th><th className="num">Usuarios</th><th className="num">Ventas 30d</th><th>Consumo IA / límite</th><th>Última sincronización</th><th className="num">Pendientes</th><th>Acciones</th></tr></thead>
         <tbody>{accounts.map((a) => (
           <tr key={a.id}>
             <td><a href={`/super/cuentas/${a.id}`}>{a.name}</a><small>{a.adminEmail} · {BUSINESS_TYPES[a.businessType as BusinessType]}</small></td>
@@ -32,6 +33,7 @@ export default async function Dashboard() {
             <td className="num">{a.users}</td><td className="num">{a.sales30}</td>
             <td>{a.features.aiAgent ? (a.features.aiLimitType === 'USD' ? `US$ ${a.aiUsd.toFixed(4)} / ${a.features.aiLimitValue}` : `${a.aiTokens} / ${a.features.aiLimitValue} tokens`) : 'Desactivado'}</td>
             <td>{ago(a.lastSync)}</td><td className="num">{a.pending}</td>
+            <td>{a.status === 'ACTIVE' ? <SupportForm tenantId={a.id} name={a.name} compact /> : <small className="muted">—</small>}</td>
           </tr>
         ))}</tbody>
       </table>{!accounts.length && <p className="empty">Aún no hay cuentas. <a href="/super/nueva">Crea la primera</a>.</p>}</div>

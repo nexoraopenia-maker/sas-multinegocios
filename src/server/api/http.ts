@@ -2,7 +2,9 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { authenticate, SESSION_COOKIE, type AuthInfo } from '../auth';
 import type { ModuleKey } from '@/shared/modules';
+import { audit } from '../audit';
 import { needModule, type Ctx } from '../context';
+import { withTenant } from '../db';
 import { AppError, isUniqueViolation } from '../errors';
 
 export interface RouteArgs { req: NextRequest; params: Record<string, string>; auth: AuthInfo; ctx: Ctx; token: string; query: Record<string, string> }
@@ -82,6 +84,8 @@ export async function dispatch(routes: Route[], req: NextRequest, parts: string[
         if (route.module) needModule(auth.ctx, ...[route.module].flat());
       }
     }
+    // En soporte, primero la constancia y después la acción: no puede haber una acción sin registro.
+    if (auth?.support && auth.ctx) await auditSupport(auth.ctx, req.method, parts);
     const result = await route.handler({ req, params, token, auth: auth!, ctx: auth?.ctx as Ctx, query: Object.fromEntries(req.nextUrl.searchParams) });
     const res = result instanceof Response ? result : NextResponse.json(result ?? { ok: true });
     if (!res.headers.has('Cache-Control')) res.headers.set('Cache-Control', 'no-store');
@@ -89,4 +93,15 @@ export async function dispatch(routes: Route[], req: NextRequest, parts: string[
   } catch (e) {
     return errorResponse(e);
   }
+}
+
+/** Lecturas de datos sensibles que también se registran en una sesión de soporte (las escrituras se registran siempre). */
+const SENSITIVE_READS = /^(sunat|settings|users|branches|reports|purchases)(\/|$)/;
+
+/** Deja constancia de lo que hace el soporte dentro del negocio. Solo método y ruta: el cuerpo puede traer claves o certificados. */
+async function auditSupport(ctx: Ctx, method: string, parts: string[]) {
+  const path = parts.join('/');
+  if (path === 'support/exit') return;
+  if (method === 'GET' && !SENSITIVE_READS.test(path)) return;
+  await withTenant(ctx.tenantId, (tx) => audit(tx, ctx, method === 'GET' ? 'support.view' : 'support.action', 'Api', undefined, { method, path }));
 }

@@ -6,6 +6,7 @@ import { REPORTS, type ReportType } from '@/shared/reports';
 import { askAgent } from '../ai/agent';
 import { scanPurchase } from '../ai/purchase-scan';
 import { changePassword, login, logout, SESSION_COOKIE, toSessionUser } from '../auth';
+import { endSupport } from '../support';
 import { withTenant } from '../db';
 import { AppError, notFound } from '../errors';
 import * as admin from '../domain/admin';
@@ -45,10 +46,13 @@ export const routes: Route[] = [
     return res;
   } },
   { method: 'POST', path: 'auth/change-password', access: 'any', handler: async ({ req, token, auth }) => {
+    if (auth.support) throw new AppError('Sal del modo soporte para cambiar tu contraseña de SuperAdmin.', 403, 'SUPPORT_RESTRICTED');
     const input = await body(req, z.object({ current: z.string().max(200), next: z.string().max(200) }));
     await changePassword(token, auth, input.current, input.next);
     return { role: auth.role };
   } },
+  // Salir del modo soporte (cualquier sesión válida; sin soporte no hace nada).
+  { method: 'POST', path: 'support/exit', access: 'any', handler: async ({ token, auth }) => endSupport(token, auth) },
   { method: 'GET', path: 'auth/me', access: 'any', handler: async ({ auth }) =>
     auth.ctx ? { user: toSessionUser(auth) } : { user: null, role: auth.role, mustChangePassword: auth.mustChangePassword } },
 

@@ -181,6 +181,8 @@ export async function sendDocument(ctx: Ctx, docId: string): Promise<SendOutcome
       return skip(doc!.status, reason);
     };
     if (blockedBy) return block(blockedBy);
+    // En soporte se prueba en Beta: emitir comprobantes reales en nombre del negocio le corresponde al propio negocio.
+    if (ctx.support && environment === 'PRODUCCION') return block('En modo soporte no se envían comprobantes a Producción: lo hace el propio negocio.');
 
     if (doc.series === null || doc.number === null) {
       // Fila de una versión anterior: se numera ahora.

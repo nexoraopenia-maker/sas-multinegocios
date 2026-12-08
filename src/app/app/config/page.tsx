@@ -26,9 +26,10 @@ export default function Config() {
     history.replaceState(null, '', location.pathname);
   }, []);
   if (!can('settings.manage')) return <Page title="Configuración"><p className="empty">Solo el administrador puede ver esta sección.</p></Page>;
-  const tabs = [['business', 'Negocio'], ['branches', 'Sucursales'], ['users', 'Usuarios'], ...(user.features.sunat ? [['sunat', 'SUNAT']] : [])];
+  // El soporte no gestiona usuarios (no se deja una puerta de acceso) ni la contraseña de quien lo asiste.
+  const tabs = [['business', 'Negocio'], ['branches', 'Sucursales'], ...(can('users.manage') ? [['users', 'Usuarios']] : []), ...(user.features.sunat ? [['sunat', 'SUNAT']] : [])];
   return (
-    <Page title="Configuración" actions={<a className="btn" href="/cambiar-clave">Cambiar mi contraseña</a>}>
+    <Page title="Configuración" actions={!user.support && <a className="btn" href="/cambiar-clave">Cambiar mi contraseña</a>}>
       <div className="tabs">{tabs.map(([k, v]) => <button key={k} className="btn" aria-pressed={tab === k} onClick={() => setTab(k)}>{v}</button>)}</div>
       {tab === 'business' && <Business />}
       {tab === 'branches' && <Branches openNew={newBranch} />}

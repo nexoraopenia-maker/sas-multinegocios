@@ -41,6 +41,7 @@ Control global sobre todos los negocios:
 - **Agente de IA por negocio:** activar o desactivar, y fijar un **límite de consumo** en dólares (valor por defecto 1 USD, editable) o en tokens, con costo por modelo configurable. Al llegar al límite el agente se bloquea y avisa al negocio. El SuperAdmin ve el consumo acumulado por cuenta.
 - **Alertas** de vencimiento y de bajo stock: activar o desactivar por cuenta.
 - **Facturación electrónica SUNAT:** activar o desactivar por cuenta cuando esté implementada.
+- **Entrar como soporte:** sesión del SuperAdmin dentro de un negocio activo (permisos acotados, caduca, con banner y auditoría de inicio, salida y acciones), para asistir configuraciones sin pedir la contraseña del cliente.
 - Métricas globales (cuentas activas, uso, consumo de IA, estado de sincronización) y registro de auditoría de sus acciones.
 
 ## 6. Roles, permisos y multisucursal

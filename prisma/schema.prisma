@@ -109,6 +109,10 @@ model Session {
   tenantId  String?
   expiresAt DateTime
   createdAt DateTime @default(now())
+  /// Modo soporte (solo SuperAdmin): negocio sobre el que actúa esta sesión y hasta cuándo. null = sin soporte.
+  supportTenantId  String?
+  supportStartedAt DateTime?
+  supportExpiresAt DateTime?
 
   @@index([userId])
   @@index([tenantId])

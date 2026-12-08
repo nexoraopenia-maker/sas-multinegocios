@@ -99,6 +99,8 @@ export async function processOperation(ctx: Ctx, deviceKey: string, op: Operatio
 
 /** Registra el dispositivo en una sucursal y le asigna una serie propia de comprobantes. */
 export async function registerDevice(ctx: Ctx, input: { deviceKey: string; branchId: string; name: string }) {
+  // El modo soporte no es un punto de venta: no crea dispositivos ni consume series de comprobantes del negocio.
+  if (ctx.support) throw new AppError('El modo soporte no registra dispositivos.', 403, 'SUPPORT_RESTRICTED');
   needBranch(ctx, input.branchId);
   return withTenant(ctx.tenantId, async (tx) => {
     await lock(tx, `device:${ctx.tenantId}:${input.branchId}`);

@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { logout, SESSION_COOKIE } from '@/server/auth';
 import { AppError } from '@/server/errors';
 import * as platform from '@/server/platform';
+import { startSupport } from '@/server/support';
 import { featuresSchema } from '@/shared/features';
 import { MODULE_KEYS } from '@/shared/modules';
 import { requireSuper } from './session';
@@ -75,6 +76,19 @@ export async function priceAction(_: ActionState, f: FormData) {
     await platform.saveModelPrice(actor, { model: text(f, 'model'), inputPerMTok: Number(text(f, 'inputPerMTok')), outputPerMTok: Number(text(f, 'outputPerMTok')) });
     return 'Precio guardado';
   });
+}
+
+/** «Entrar como soporte»: la sesión del SuperAdmin pasa a actuar dentro de ese negocio (activo), con constancia en auditoría. */
+export async function supportAction(_: ActionState, f: FormData): Promise<ActionState> {
+  const actor = await requireSuper();
+  try {
+    const r = await startSupport(actor, (await cookies()).get(SESSION_COOKIE)?.value ?? '', text(f, 'tenantId'));
+    return { ok: `Modo soporte activo en ${r.tenantName}` };
+  } catch (e) {
+    if (e instanceof AppError) return { error: e.message };
+    console.error(e);
+    return { error: 'No se pudo entrar en modo soporte' };
+  }
 }
 
 export async function logoutAction() {

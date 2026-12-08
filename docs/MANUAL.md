@@ -104,3 +104,9 @@ Un equipo sin conexión se entera de una suspensión la próxima vez que se cone
 - **XML y constancia:** en *Comprobantes SUNAT* descarga el XML firmado y el CDR de cada comprobante y consérvalos. «BETA» o «SIMULADO» significan que no tiene valor tributario. Si anulas o devuelves una venta ya enviada, haz en SUNAT la nota de crédito o la baja (el sistema te avisa).
 - **Escáner:** la cámara lee códigos de barras y QR. Si no lee, usa *Tomar foto del código* o escribe el código o el SKU. La cámara en vivo requiere `https://`.
 - **Si no ves la pestaña SUNAT** en Configuración, la función no está activada para tu cuenta: pide al proveedor (SuperAdmin) que la active; aparecerá tras sincronizar o recargar. El correo de contacto fiscal se sugiere con el tuyo y se guarda al pulsar Guardar.
+
+## Modo soporte (SuperAdmin)
+1. En **Cuentas** pulsa **🛠️ Soporte** en la fila del negocio (solo cuentas activas), o en su ficha.
+2. Se abre la aplicación del negocio con un banner fijo «Modo Soporte». Desde ahí puedes configurar SUNAT (certificado, clave SOL, series, Beta), el negocio y las sucursales. No puedes vender, mover stock, ni gestionar usuarios, y en Producción solo puede operar el propio negocio.
+3. Pulsa **Salir de soporte** para volver al panel (el soporte también termina solo a las 2 horas, al cerrar sesión o si se suspende la cuenta).
+4. **Auditoría** muestra `support.start`, `support.end`, `support.action` y `support.view`, con tu correo y la marca «(soporte)».

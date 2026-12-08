@@ -60,6 +60,12 @@ export function permissionsFor(role: Role, extra: string[] = []): Permission[] {
   return [...set];
 }
 
+/**
+ * Lo que puede hacer el SuperAdmin dentro de un negocio en modo soporte: configurar (negocio, sucursales, SUNAT) y consultar.
+ * No vende, no maneja caja ni stock, no crea ni cambia usuarios (no se deja una puerta de acceso) y no ve costos.
+ */
+export const SUPPORT_PERMISSIONS: readonly Permission[] = ['settings.manage', 'branches.manage', 'catalog.view', 'alerts.view', 'reports.view'];
+
 export const ROLE_LABELS: Record<Role, string> = {
   SUPERADMIN: 'SuperAdmin', ADMIN: 'Administrador', SUPERVISOR: 'Supervisor', SELLER: 'Vendedor', CASHIER: 'Caja', WAREHOUSE: 'Almacén', RESTOCKER: 'Reponedor',
 };

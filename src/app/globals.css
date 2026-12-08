@@ -65,6 +65,9 @@ code { font-size: .75rem; word-break: break-all; }
 .center { min-height: 100dvh; display: grid; place-items: center; padding: 1rem; }
 
 /* Estructura */
+.support-banner { position: fixed; top: 0; left: 0; right: 0; z-index: 60; min-height: 44px; display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; justify-content: space-between; padding: .4rem .9rem; background: #7a3b00; color: #fff; font-size: .9rem; box-shadow: 0 2px 6px rgba(0,0,0,.25); }
+.support-banner .btn { background: #fff; color: #7a3b00; border-color: #fff; font-weight: 700; } .support-error { color: #ffd9c2; }
+.has-support { margin-top: var(--support-h, 44px); min-height: calc(100dvh - var(--support-h, 44px)); } .has-support .side { top: var(--support-h, 44px); height: calc(100dvh - var(--support-h, 44px)); }
 .shell { display: grid; grid-template-columns: 240px minmax(0, 1fr); min-height: 100dvh; }
 .side { background: var(--card); border-right: 1px solid var(--line); padding: .75rem; display: flex; flex-direction: column; gap: .5rem; position: sticky; top: 0; height: 100dvh; overflow-y: auto; }
 .side nav { display: flex; flex-direction: column; gap: 2px; flex: 1; }
