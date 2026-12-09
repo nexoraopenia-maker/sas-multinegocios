@@ -1,5 +1,8 @@
-/** Datos del cliente en el cobro: autocompletado por RUC sin pisar lo que se escribe a mano. */
-import { isValidRuc } from './fiscal-docs';
+/** Datos del cliente en el cobro: autocompletado por RUC o DNI sin pisar lo que se escribe a mano. */
+import { isValidDni, isValidRuc } from './fiscal-docs';
+
+/** Documento completo y válido: RUC de 11 dígitos o DNI de 8. */
+export const isLookupDocument = (doc: string) => isValidRuc(doc.trim()) || isValidDni(doc.trim());
 
 export interface BuyerForm { id: string; name: string; docNumber: string; phone: string; email: string }
 export const EMPTY_BUYER: BuyerForm = { id: '', name: '', docNumber: '', phone: '', email: '' };
@@ -20,10 +23,10 @@ export function pickBuyer(state: BuyerState, customer: BuyerForm | undefined): B
   return state.record ? EMPTY_STATE : { ...state, form: { ...state.form, id: '' } };
 }
 
-/** Al teclear el RUC de una factura: primero los clientes registrados. */
-export function typeInvoiceDocument(state: BuyerState, docNumber: string, customers: BuyerForm[]): BuyerState {
+/** Al teclear el RUC o DNI del comprador: primero los clientes registrados. */
+export function typeDocument(state: BuyerState, docNumber: string, customers: BuyerForm[]): BuyerState {
   const doc = docNumber.trim();
-  const known = isValidRuc(doc) ? customers.find((c) => c.docNumber.trim() === doc) : undefined;
+  const known = isLookupDocument(doc) ? customers.find((c) => c.docNumber.trim() === doc) : undefined;
   if (known) return pickBuyer(state, known);
   const { form, record, autoName } = state;
   // A un cliente que no tenía documento se le completa.
@@ -35,8 +38,8 @@ export function typeInvoiceDocument(state: BuyerState, docNumber: string, custom
 
 export interface RucAnswer { source: 'customer' | 'service' | 'none'; id?: string; docNumber: string; name: string; phone: string; email: string }
 
-/** Aplica la respuesta de la consulta si sigue siendo el RUC escrito. */
-export function applyRucAnswer(state: BuyerState, answer: RucAnswer): BuyerState {
+/** Aplica la respuesta de la consulta si sigue siendo el documento escrito. */
+export function applyLookupAnswer(state: BuyerState, answer: RucAnswer): BuyerState {
   const { form, autoName } = state;
   if (answer.docNumber !== form.docNumber.trim() || state.record) return state;
   const typed = form.name.trim() && form.name !== autoName ? form.name : '';
@@ -50,7 +53,7 @@ export function applyRucAnswer(state: BuyerState, answer: RucAnswer): BuyerState
 
 /**
  * Qué se envía con la venta: un cliente nuevo, una corrección del registrado o solo su referencia.
- * `allowUpdate` limita las correcciones a la factura.
+ * Con `allowUpdate` falso nunca se corrige una ficha existente.
  */
 export function buyerPayload(state: BuyerState, newId: () => string, allowUpdate: boolean): { customer: BuyerForm | null; customerId: string | null; shown: BuyerForm | null } {
   const { form, record } = state;
@@ -65,3 +68,7 @@ export function buyerPayload(state: BuyerState, newId: () => string, allowUpdate
   const customer = { ...form, id: newId(), name };
   return { customer, customerId: null, shown: customer };
 }
+
+/** Nombres anteriores. */
+export const typeInvoiceDocument = typeDocument;
+export const applyRucAnswer = applyLookupAnswer;

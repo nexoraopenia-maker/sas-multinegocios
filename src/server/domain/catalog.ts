@@ -177,6 +177,8 @@ export async function saveProductTx(tx: Tx, ctx: Ctx, input: ProductInput) {
 
 export async function saveProduct(ctx: Ctx, input: ProductInput) {
   need(ctx, 'catalog.manage');
+  // Corregir un producto existente es del Administrador; cualquier otro rol con catalog.manage solo puede crear.
+  if (input.id) need(ctx, 'product.edit');
   return withTenant(ctx.tenantId, async (tx) => {
     await lock(tx, `catalog:${ctx.tenantId}`);
     return saveProductTx(tx, ctx, input);
@@ -199,4 +201,63 @@ export async function updateWholesaleTx(tx: Tx, ctx: Ctx, variantId: string, pri
   await tx.wholesalePriceHistory.create({ data: { tenantId: ctx.tenantId, variantId: v.id, price: next.wholesalePrice, minQty: next.wholesaleMinQty, changedBy: ctx.userId } });
   await audit(tx, ctx, 'wholesale.change', 'Variant', v.id, { from: v.wholesalePrice === null ? null : Number(v.wholesalePrice), to: next.wholesalePrice, minQty: next.wholesaleMinQty, sku: v.sku, source: 'import' });
   return 'updated';
+}
+
+const count = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
+
+/** Todo lo que impide eliminar un producto: historial que quedaría sin su producto. Vacío = se puede eliminar. */
+export async function productHistory(tx: Tx, ctx: Ctx, variantIds: string[]): Promise<string[]> {
+  const where = { tenantId: ctx.tenantId, variantId: { in: variantIds } };
+  const [movements, saleItems, transfers, imports, restocks] = await Promise.all([
+    tx.stockMovement.count({ where }), tx.saleItem.findMany({ where, select: { saleId: true } }), tx.transferItem.count({ where }),
+    tx.importOrderItem.count({ where }), tx.restockLog.count({ where }),
+  ]);
+  // Los ajustes guardan sus líneas en JSON.
+  let adjustments = 0;
+  for (const variantId of variantIds) {
+    const [row] = await tx.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM "Adjustment" WHERE "tenantId" = ${ctx.tenantId} AND items @> ${JSON.stringify([{ variantId }])}::jsonb`;
+    adjustments += row.n;
+  }
+  const sales = [...new Set(saleItems.map((i) => i.saleId))];
+  const documents = sales.length ? await tx.electronicDocument.count({ where: { tenantId: ctx.tenantId, saleId: { in: sales } } }) : 0;
+  return [
+    sales.length && count(sales.length, 'venta', 'ventas'),
+    documents && count(documents, 'comprobante electrónico', 'comprobantes electrónicos'),
+    movements && count(movements, 'movimiento de kárdex', 'movimientos de kárdex'),
+    transfers && count(transfers, 'traslado', 'traslados'),
+    adjustments && count(adjustments, 'ajuste de stock', 'ajustes de stock'),
+    imports && count(imports, 'orden de importación', 'órdenes de importación'),
+    restocks && count(restocks, 'reposición', 'reposiciones'),
+  ].filter((x): x is string => !!x);
+}
+
+/**
+ * Elimina un producto con todas sus variantes, solo si nunca tuvo ventas, comprobantes, compras ni movimientos.
+ * Con historial se rechaza (409): el kárdex y los comprobantes no pueden quedar apuntando a un producto inexistente.
+ * Solo el Administrador. El historial de precios del propio producto queda (es de solo inserción).
+ */
+export async function deleteProduct(ctx: Ctx, productId: string) {
+  need(ctx, 'catalog.manage');
+  need(ctx, 'product.edit');
+  return withTenant(ctx.tenantId, async (tx) => {
+    await lock(tx, `catalog:${ctx.tenantId}`);
+    // Mientras se comprueba el historial no puede entrar una venta ni un movimiento de ninguna sucursal.
+    const branches = await tx.branch.findMany({ where: { tenantId: ctx.tenantId }, select: { id: true }, orderBy: { id: 'asc' } });
+    for (const b of branches) await lock(tx, `branch:${ctx.tenantId}:${b.id}`);
+    const product = await tx.product.findFirst({ where: { tenantId: ctx.tenantId, id: productId }, include: { variants: true } });
+    if (!product) throw notFound('Producto');
+    const ids = product.variants.map((v) => v.id);
+    const history = await productHistory(tx, ctx, ids);
+    if (history.length) {
+      throw conflict(`No se puede eliminar «${product.name}»: ya tiene historial (${history.join('; ')}). Corrige su nombre o desactívalo para que no aparezca en las ventas.`);
+    }
+    await tx.lot.deleteMany({ where: { tenantId: ctx.tenantId, variantId: { in: ids } } });
+    await tx.stockBalance.deleteMany({ where: { tenantId: ctx.tenantId, variantId: { in: ids } } });
+    await tx.variant.deleteMany({ where: { tenantId: ctx.tenantId, id: { in: ids } } });
+    await tx.product.delete({ where: { id: product.id } });
+    await audit(tx, ctx, 'product.delete', 'Product', product.id, {
+      name: product.name, brand: product.brand, categoryId: product.categoryId, variants: product.variants.map((v) => ({ sku: v.sku, barcode: v.barcode, price: Number(v.price) })),
+    });
+    return { id: product.id, variants: ids.length };
+  }, { timeout: 60_000 });
 }

@@ -285,3 +285,17 @@ Fecha de construcción: 2026-11-26. Las fases se ejecutaron seguidas; aquí se r
 - Al proveedor solo se envía el RUC. Requiere permiso de venta y facturación habilitada.
 - La consulta no pisa lo escrito a mano. Dirección y estado del contribuyente son informativos: no se guardan ni se imprimen (el cliente no tiene campo de dirección).
 - Al cobrar con factura se pueden corregir nombre, celular y correo del cliente (auditado `customer.update`). El documento de una ficha solo se completa si faltaba: otro RUC crea otro cliente.
+
+## Editar y eliminar productos (2026-12-09)
+- Permiso nuevo `product.edit`, solo del Administrador (no está en otros roles, no se concede por usuario ni en soporte). Editar un producto existente exige `catalog.manage` **y** `product.edit`; crear productos sigue solo con `catalog.manage`. **Cambio de comportamiento:** supervisor y almacén ya no pueden corregir productos existentes (sí crearlos).
+- `POST catalog/products/:id/delete` elimina el producto con sus variantes solo si ninguna tiene ventas (ni sus comprobantes), movimientos de kárdex (incluido el stock inicial), traslados, ajustes, órdenes de importación ni reposiciones; si no, 409 con el detalle. Las referencias a variantes no tienen clave foránea en la base, así que la comprobación es explícita y ocurre bajo el candado del catálogo y el de todas las sucursales, para que no entre una venta en medio.
+- El historial de precios (`PriceHistory`, `WholesalePriceHistory`) es de solo inserción: sus filas del producto eliminado permanecen sin producto. Queda auditoría `product.delete`.
+- Una venta guardada sin conexión que incluya un producto eliminado después se rechaza al sincronizar, con aviso que conserva sus datos.
+- El formulario de producto es un componente compartido (`ProductForm`): página `/app/producto` y ventana de edición del inventario.
+
+## Consulta de RUC y DNI con cualquier proveedor (2026-12-09)
+- Revisado el repositorio público `CodigoArtico/consulta-gratis-ruc-sunat-y-dni-reniec-codart-api`: es una aplicación Laravel sin datos propios que reenvía a `api-codart.cgrt.org/api/v1/consultas/{sunat/ruc|reniec/dni}/{número}` con `Authorization: Bearer` y devuelve `{success, result}` sin documentar los campos de `result`. Su sitio no publica documentación, términos, operador ni forma de obtener un token, y el repositorio expone un token ajeno en el código. **No se usa ese servicio ni ese token** y no se copió nada de él.
+- El sistema no depende de un proveedor: `RUC_LOOKUP_URL` y `DNI_LOOKUP_URL` son plantillas HTTPS (`{ruc}`, `{dni}`, `{numero}`, `{token}`). El parser es tolerante: busca los campos en la raíz o en `data`/`result`, sin distinguir mayúsculas ni guiones, arma el nombre del DNI con nombres y apellidos y descarta respuestas de otro número. Los nombres de campo de cada proveedor **no están verificados**: hay que probar con el elegido.
+- El token del DNI nunca viaja a un servidor distinto del configurado para él. Resiliencia: 6 s de espera, sin redirecciones, caché de 10 min, corte de 1 min tras 3 fallos seguidos y tope de 30 consultas por negocio y minuto. Cualquier fallo devuelve un aviso para escribir a mano; la venta no depende de la consulta.
+- El DNI es dato personal: solo se envía el número al proveedor y no se guarda su respuesta (solo en memoria 10 min); el nombre se guarda en la ficha del cliente cuando se registra la venta.
+- Con SUNAT habilitado, el autocompletado y la corrección de la ficha funcionan en factura, boleta y comprobante interno; lo escrito a mano no se pisa.

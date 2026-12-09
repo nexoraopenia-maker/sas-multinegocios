@@ -1,9 +1,13 @@
 export type Role = 'SUPERADMIN' | 'ADMIN' | 'SUPERVISOR' | 'SELLER' | 'CASHIER' | 'WAREHOUSE' | 'RESTOCKER';
 export type BusinessRole = Exclude<Role, 'SUPERADMIN'>;
 
+/**
+ * `product.edit` (editar y eliminar productos existentes) es solo del Administrador: no está en ningún otro rol,
+ * no se concede por usuario (GRANTABLE) ni en modo soporte. Crear productos sigue con `catalog.manage`.
+ */
 export const PERMISSIONS = [
   'settings.manage', 'branches.manage', 'users.manage', 'prices.manage',
-  'catalog.view', 'catalog.manage', 'cost.view',
+  'catalog.view', 'catalog.manage', 'product.edit', 'cost.view',
   'stock.in', 'stock.adjust.request', 'stock.adjust.approve',
   'transfer.request', 'transfer.approve', 'transfer.operate',
   'pos.sell', 'pos.discount', 'sale.void', 'sale.return',

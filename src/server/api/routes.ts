@@ -10,7 +10,7 @@ import { endSupport } from '../support';
 import { withTenant } from '../db';
 import { AppError, notFound } from '../errors';
 import * as admin from '../domain/admin';
-import { categoryInput, productInput, saveCategory, saveProduct } from '../domain/catalog';
+import { categoryInput, deleteProduct, productInput, saveCategory, saveProduct } from '../domain/catalog';
 import { importProducts, importTemplate } from '../domain/import';
 import { checkPurchase, purchaseFile } from '../domain/purchases';
 import * as q from '../domain/queries';
@@ -18,7 +18,7 @@ import { processOperation, registerDevice, type OpResult } from '../domain/sync'
 import { correctionInput, requestCorrection } from '../domain/fiscal-annul';
 import { batchFile, listBatches, sendThenPoll } from '../domain/fiscal-batches';
 import { assertCronSecret, runSunatCron } from '../domain/fiscal-cron';
-import { lookupRuc } from '../domain/ruc';
+import { lookupDocument } from '../domain/ruc';
 import { dispatchPending, documentFile, listDocuments, sendDocument } from '../domain/fiscal-emit';
 import { importOrderInput, listOrders, moveInput, moveOrder, saveOrder } from '../domain/imports';
 import { creditLimitInput, financeSummary, importsStatus, setCreditLimit } from '../domain/credit';
@@ -87,6 +87,7 @@ export const routes: Route[] = [
 
   // ── Catálogo e inventario ──
   { method: 'POST', path: 'catalog/categories', handler: async ({ req, ctx }) => saveCategory(ctx, await body(req, categoryInput)) },
+  { method: 'POST', path: 'catalog/products/:id/delete', handler: async ({ ctx, params }) => deleteProduct(ctx, params.id) },
   { method: 'POST', path: 'catalog/products', handler: async ({ req, ctx }) => saveProduct(ctx, await body(req, productInput)) },
   { method: 'GET', path: 'catalog/import-template', module: 'bulkImport', handler: async ({ ctx }) => file(await importTemplate(ctx), XLSX, 'plantilla-productos.xlsx') },
   { method: 'POST', path: 'catalog/import', module: 'bulkImport', handler: async ({ req, ctx }) => {
@@ -137,7 +138,9 @@ export const routes: Route[] = [
   { method: 'POST', path: 'settings', handler: async ({ req, ctx }) => admin.saveSettings(ctx, await body(req, admin.settingsInput)) },
   { method: 'GET', path: 'settings/logo', handler: async ({ ctx }) => ({ logo: await admin.readLogo(ctx) }) },
   { method: 'POST', path: 'settings/logo', handler: async ({ req, ctx }) => admin.saveLogo(ctx, await body(req, admin.logoInput)) },
-  { method: 'GET', path: 'ruc/:ruc', module: 'pos', handler: async ({ ctx, params }) => lookupRuc(ctx, params.ruc) },
+  { method: 'GET', path: 'buyer/:number', module: 'pos', handler: async ({ ctx, params }) => lookupDocument(ctx, params.number) },
+  // Ruta anterior: la usan pantallas ya cargadas hasta que se actualicen.
+  { method: 'GET', path: 'ruc/:number', module: 'pos', handler: async ({ ctx, params }) => lookupDocument(ctx, params.number) },
   { method: 'POST', path: 'settings/phone', handler: async ({ req, ctx }) => admin.savePhone(ctx, await body(req, admin.phoneInput)) },
   { method: 'GET', path: 'branches', handler: async ({ ctx }) => admin.listBranches(ctx) },
   { method: 'POST', path: 'branches', handler: async ({ req, ctx }) => admin.saveBranch(ctx, await body(req, admin.branchInput)) },

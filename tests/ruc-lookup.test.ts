@@ -105,7 +105,7 @@ describe('consulta de RUC en el servidor y correcciones al cobrar', () => {
   });
 
   it('exige RUC válido, permiso de venta y facturación habilitada; la ruta pide sesión', async () => {
-    await expect(lookupRuc(await admin(), '20131312954')).rejects.toThrow('no es válido');
+    await expect(lookupRuc(await admin(), '20131312954')).rejects.toThrow('RUC de 11 dígitos o un DNI');
     const noSunat = await makeBusiness();
     await expect(lookupRuc(noSunat.admin, ACME)).rejects.toMatchObject({ status: 403 });
     const warehouse = (await makeUser(await admin(), 'WAREHOUSE', [b.main])).ctx!;
