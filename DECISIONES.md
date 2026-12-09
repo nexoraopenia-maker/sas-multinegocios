@@ -275,3 +275,7 @@ Fecha de construcción: 2026-11-26. Las fases se ejecutaron seguidas; aquí se r
 - La razón social es obligatoria también en el servidor (antes caía en «CLIENTE»). La boleta no cambia.
 - La representación impresa y la reimpresión muestran la forma de pago (contado o cuotas), igual que el XML. *Ventas* muestra el comprobante electrónico de cada venta. Sin cambios de esquema.
 - No se pide dirección del adquirente (el XML de venta interna no la exige y no hay campo en el cliente).
+
+## Teléfono en la boleta (2026-12-09)
+- No existía teléfono del negocio ni de la sucursal (solo el del cliente). Tabla `ContactPhone` (migración `20261211000000_contact_phone`, RLS, en el respaldo; `branchId` vacío = negocio), aparte como el logo para no depender del orden de despliegue.
+- Se imprime solo en la boleta electrónica (`receiptPhone`), con prioridad para el de la sucursal de la venta; factura y comprobante interno no cambian. La reimpresión usa el valor vigente, igual que logo y dirección. Una venta sin conexión se imprime como interna y por eso sin teléfono.

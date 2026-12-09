@@ -82,7 +82,7 @@ function SaleModal({ id, onClose, canVoid, canReturn, branchName }: { id: string
       <Notice message={message} />
       {sale && mode === 'view' && view && (
         <>
-          <Receipt settings={view.settings} logo={view.logo} data={{ ...sale, branch: view.branches.find((b) => b.id === sale.branchId)?.name ?? branchName, branchAddress: view.branches.find((b) => b.id === sale.branchId)?.address }} />
+          <Receipt settings={view.settings} logo={view.logo} phones={view.phones} branchId={sale.branchId} data={{ ...sale, branch: view.branches.find((b) => b.id === sale.branchId)?.name ?? branchName, branchAddress: view.branches.find((b) => b.id === sale.branchId)?.address }} />
           {sale.voidReason && <p className="msg error no-print">Anulada: {sale.voidReason}</p>}
           {sale.returns.map((r) => <p key={r.id} className="msg info no-print">Devolución {money(r.total)} ({PAYMENT_LABELS[r.refundMethod]}) · {r.reason}{r.voucherCode && ` · Vale ${r.voucherCode}`}</p>)}
           {sale.status === 'COMPLETED' && (

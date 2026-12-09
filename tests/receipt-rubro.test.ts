@@ -2,14 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { authenticate, toSessionUser } from '@/server/auth';
 import { disconnect, withPlatform, withTenant } from '@/server/db';
-import { readLogo, saveLogo, saveSunat } from '@/server/domain/admin';
+import { phoneInput, readLogo, readPhones, saveLogo, savePhone, saveSunat } from '@/server/domain/admin';
 import { saveCategory, saveProduct } from '@/server/domain/catalog';
 import { dispatchPending } from '@/server/domain/fiscal-emit';
 import { buildSnapshot, saleDetail } from '@/server/domain/queries';
 import { createBackup, setBusinessType } from '@/server/platform';
 import { buildReport } from '@/server/reports/reports';
 import { BUSINESS_TYPES, categoryTemplates, defaultCategory, offersOptionalExpiry } from '@/shared/attributes';
-import { receiptModel, type SaleFiscal } from '@/shared/receipt';
+import { receiptModel, receiptPhone, type SaleFiscal } from '@/shared/receipt';
 import { addDays, todayISO } from '@/shared/stock';
 import { makeCertificate } from './certificates';
 import { makeBusiness, makeProduct, makeRegister, makeUser, must, run, type Business } from './helpers';
@@ -41,6 +41,17 @@ describe('representación impresa según la condición tributaria', () => {
     expect(receiptModel({ ...fiscal, annulled: true }).conditions[0]).toBe('COMPROBANTE ANULADO.');
     expect(receiptModel({ ...fiscal, status: 'REJECTED' })).toMatchObject({ qr: null, conditions: ['RECHAZADO POR SUNAT: sin valor tributario.'] });
     expect(receiptModel({ ...fiscal, docType: '01', buyerDocType: '6', buyerDocNumber: '20131312955' })).toMatchObject({ title: 'FACTURA ELECTRÓNICA' });
+  });
+
+  it('el teléfono sale solo en la boleta: primero el de la sucursal y, si no tiene, el del negocio', () => {
+    const phones = { '': '987 654 321', s2: '(01) 234-5678' };
+    expect(receiptPhone(fiscal, phones, 's1')).toBe('987 654 321');
+    expect(receiptPhone(fiscal, phones, 's2')).toBe('(01) 234-5678');
+    expect(receiptPhone({ ...fiscal, status: 'QUEUED' }, phones, 's1')).toBe('987 654 321');
+    // Factura, comprobante interno y venta sin teléfono configurado no cambian.
+    for (const other of [{ ...fiscal, docType: '01' }, { ...fiscal, status: 'VOIDED' }, null, undefined]) expect(receiptPhone(other, phones, 's2')).toBe('');
+    expect(receiptPhone(fiscal, {}, 's1')).toBe('');
+    expect(receiptPhone(fiscal, undefined, 's1')).toBe('');
   });
 });
 
@@ -75,6 +86,27 @@ describe('datos del comprobante y logo', () => {
     const internal = register.sale(v, 1, 59);
     await must(await admin(), register.deviceKey, 'sale.create', internal);
     expect((await saleDetail(await admin(), internal.saleId)).fiscal).toBeNull();
+  });
+
+  it('el teléfono del negocio y de la sucursal se validan, viajan en la sincronización y no cruzan entre negocios', async () => {
+    expect(await readPhones(await admin())).toEqual({});
+    await savePhone(await admin(), { branchId: '', phone: '987 654 321' });
+    await savePhone(await admin(), { branchId: b.second, phone: '(01) 234-5678' });
+    const expected = { '': '987 654 321', [b.second]: '(01) 234-5678' };
+    expect((await buildSnapshot(await admin(), b.main, randomUUID())).phones).toEqual(expected);
+    expect(await createBackup(b.root, b.tenantId)).toBeTruthy();
+
+    const other = await makeBusiness();
+    expect(await readPhones(other.admin)).toEqual({});
+    await expect(savePhone(other.admin, { branchId: b.second, phone: '999999999' })).rejects.toMatchObject({ status: 404 });
+    const seller = (await makeUser(await admin(), 'SELLER', [b.main])).ctx!;
+    await expect(savePhone(seller, { branchId: '', phone: '999999999' })).rejects.toMatchObject({ status: 403 });
+    for (const bad of ['12345', 'llámame', '<b>987654321</b>', '9'.repeat(31)]) expect(phoneInput.safeParse({ phone: bad }).success, bad).toBe(false);
+    expect(phoneInput.parse({ phone: ' +51 987-654-321 ' })).toEqual({ branchId: '', phone: '+51 987-654-321' });
+
+    await savePhone(await admin(), { branchId: b.second, phone: '' });
+    await savePhone(await admin(), { branchId: '', phone: '' });
+    expect(await readPhones(await admin())).toEqual({});
   });
 
   it('el logo se guarda, viaja en la sincronización, se respalda y no cruza entre negocios', async () => {

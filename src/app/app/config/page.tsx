@@ -42,7 +42,7 @@ export default function Config() {
 function Business() {
   const { data, error } = useLoad(() => api<SettingsDto>('settings'), []);
   if (error) return <p className="msg info">{error}</p>;
-  return data ? <div className="stack"><LogoCard /><BusinessForm initial={data} /></div> : null;
+  return data ? <div className="stack"><LogoCard /><PhoneCard /><BusinessForm initial={data} /></div> : null;
 }
 
 /** Reduce la imagen elegida para que pese poco: el logo viaja a cada dispositivo para imprimir sin conexión. */
@@ -80,6 +80,33 @@ function LogoCard() {
       )}
       <Notice message={message} />
     </div>
+  );
+}
+
+function PhoneCard() {
+  const { view, sync, can } = useStore();
+  const { busy, message, run } = useAction();
+  const saved = view?.phones ?? {};
+  const [typed, setTyped] = useState<Record<string, string>>({});
+  const value = (key: string) => typed[key] ?? saved[key] ?? '';
+  // Con una sola sucursal basta el teléfono del negocio, salvo que ya tenga uno propio.
+  const branches = (view?.branches ?? []).filter((b, _, all) => all.length > 1 || saved[b.id]);
+  const rows = [{ key: '', label: 'Teléfono / celular del negocio' }, ...branches.map((b) => ({ key: b.id, label: `Sucursal ${b.name} (opcional)` }))];
+  const changed = rows.filter((r) => value(r.key).trim() !== (saved[r.key] ?? ''));
+  return (
+    <form className="card stack" onSubmit={(e) => { e.preventDefault(); void run(async () => {
+      for (const r of changed) await api('settings/phone', { body: { branchId: r.key, phone: value(r.key).trim() } });
+      await sync(); setTyped({});
+      return 'Teléfono guardado';
+    }); }}>
+      <h2>Teléfono en la boleta</h2>
+      <p className="muted">Se imprime en la boleta electrónica, también al reimprimirla. La sucursal sin número propio usa el del negocio.</p>
+      <div className="grid3">
+        {rows.map((r) => <Field key={r.key} label={r.label}><input type="tel" inputMode="tel" maxLength={30} value={value(r.key)} readOnly={!can('settings.manage')} onChange={(e) => setTyped({ ...typed, [r.key]: e.target.value })} /></Field>)}
+      </div>
+      <Notice message={message} />
+      {can('settings.manage') && <button className="btn" disabled={busy || !changed.length}>Guardar teléfono</button>}
+    </form>
   );
 }
 

@@ -133,3 +133,4 @@ Un equipo sin conexión se entera de una suspensión la próxima vez que se cone
 3. La factura queda numerada (serie F001 o la que configures) y pendiente de envío: se envía desde *Comprobantes SUNAT* o con el envío automático. *Ventas* muestra su número y permite reimprimirla (tras el envío incluye el valor resumen).
 - Sin conexión se imprime como comprobante interno; la factura se genera al sincronizar y se reimprime desde *Ventas*.
 - No se puede convertir en factura una venta ya registrada: anúlala y vuelve a venderla.
+- **Teléfono en la boleta:** *Configuración → Negocio → Teléfono en la boleta*. Puedes poner uno general y, si hay varias sucursales, uno propio para cada una. Sale solo en la boleta electrónica (no en factura ni comprobante interno). Al reimprimir se usa el número configurado en ese momento.

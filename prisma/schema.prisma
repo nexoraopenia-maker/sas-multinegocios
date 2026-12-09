@@ -200,6 +200,15 @@ model BusinessLogo {
   updatedAt DateTime @default(now()) @updatedAt
 }
 
+/// Teléfono impreso en la boleta: branchId vacío = el del negocio. Aparte para tolerar el despliegue sin migrar.
+model ContactPhone {
+  tenantId String
+  branchId String @default("")
+  phone    String
+
+  @@id([tenantId, branchId])
+}
+
 model Counter {
   tenantId String
   key      String

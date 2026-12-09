@@ -323,7 +323,7 @@ export default function Pos() {
       {receipt && (
         <Modal title="Venta registrada" onClose={() => setReceipt(null)}>
           {receipt.pending && <p className="msg info no-print">Guardada en este dispositivo. Se enviará cuando haya conexión.</p>}
-          <Receipt data={receipt} settings={s.settings} logo={s.logo} />
+          <Receipt data={receipt} settings={s.settings} logo={s.logo} phones={s.phones} branchId={branchId} />
           <button className="btn primary big no-print" onClick={() => setReceipt(null)}>Nueva venta</button>
         </Modal>
       )}

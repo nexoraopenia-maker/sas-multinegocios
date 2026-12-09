@@ -6,7 +6,7 @@ import { receiptNumber } from '@/shared/codes';
 import { formatDocNumber, IGV_RATE } from '@/shared/fiscal-docs';
 import { money } from '@/shared/money';
 import { PAYMENT_LABELS, type PaymentMethodT } from '@/shared/operations';
-import { receiptModel, type SaleFiscal } from '@/shared/receipt';
+import { receiptModel, receiptPhone, type SaleFiscal } from '@/shared/receipt';
 import type { SettingsDto } from '@/shared/snapshot';
 
 export interface ReceiptData {
@@ -26,9 +26,10 @@ const date = (iso: string) => new Date(iso).toLocaleDateString('es-PE', { timeZo
 const time = (iso: string) => new Date(iso).toLocaleTimeString('es-PE', { timeZone: 'America/Lima', hour: '2-digit', minute: '2-digit', hour12: false });
 const docLabel = (number: string) => (number.length === 11 ? 'RUC' : number.length === 8 ? 'DNI' : 'Doc.');
 
-export function Receipt({ data, settings, logo }: { data: ReceiptData; settings: SettingsDto; logo?: string }) {
+export function Receipt({ data, settings, logo, phones, branchId = '' }: { data: ReceiptData; settings: SettingsDto; logo?: string; phones?: Record<string, string>; branchId?: string }) {
   const [format, setFormat] = useState<'ticket' | 'a4'>('ticket');
   const model = receiptModel(data.fiscal);
+  const businessPhone = receiptPhone(data.fiscal, phones, branchId);
   const fiscal = model.electronic ? data.fiscal! : null;
   const number = fiscal ? formatDocNumber(fiscal.series, fiscal.number) : receiptNumber(data.series, data.number);
   const ruc = fiscal?.issuer.ruc || settings.taxId;
@@ -48,7 +49,7 @@ export function Receipt({ data, settings, logo }: { data: ReceiptData; settings:
   const phone = data.customer?.phone.replace(/\D/g, '') ?? '';
   const offline = typeof navigator !== 'undefined' && !navigator.onLine;
   // CSS no admite alto automático de página: se estima según el contenido del ticket.
-  const ticketHeight = 130 + (logo ? 22 : 0) + (qr ? 42 : 0) + (fiscal?.payment?.type === 'Crédito' ? fiscal.payment.installments.length * 5 : 0)
+  const ticketHeight = 130 + (businessPhone ? 5 : 0) + (logo ? 22 : 0) + (qr ? 42 : 0) + (fiscal?.payment?.type === 'Crédito' ? fiscal.payment.installments.length * 5 : 0)
     + data.items.reduce((h, i) => h + 6 + Math.floor(i.description.length / 22) * 4 + (i.discount > 0 ? 4 : 0), 0) + data.payments.length * 5;
   const sharing = (href: string, label: string) => offline
     ? <button type="button" className="btn" disabled title="Requiere conexión">{label} (sin conexión)</button>
@@ -73,6 +74,7 @@ export function Receipt({ data, settings, logo }: { data: ReceiptData; settings:
           {ruc && <div>RUC {ruc}</div>}
           {fiscal?.issuer.address && <div>{fiscal.issuer.address}</div>}
           <div>Sucursal: {data.branch}{data.branchAddress && data.branchAddress !== fiscal?.issuer.address ? ` · ${data.branchAddress}` : ''}</div>
+          {businessPhone && <div className="phone">Tel.: {businessPhone}</div>}
         </header>
         <div className="doc-title"><b>{model.title}</b><b>{number}</b></div>
         {data.status === 'VOIDED' && <p className="doc-flag">*** VENTA ANULADA ***</p>}

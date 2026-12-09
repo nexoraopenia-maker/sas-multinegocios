@@ -1,5 +1,5 @@
 import { DOC_TYPE_LABELS, formatDocNumber } from '@/shared/fiscal-docs';
-import { readLogo } from './admin';
+import { readLogo, readPhones } from './admin';
 import type { AttributeDef, AttributeValues } from '@/shared/attributes';
 import { DEFAULT_LABEL, type LabelFormat, type Snapshot, type SettingsDto } from '@/shared/snapshot';
 import { todayISO } from '@/shared/stock';
@@ -33,8 +33,9 @@ export async function buildSnapshot(ctx: Ctx, branchId: string, deviceKey: strin
   const wholesale = ctx.features.modules.wholesale && ctx.permissions.has('prices.view');
   const seePrices = ctx.permissions.has('prices.view');
   const creditOn = ctx.features.modules.credit;
-  // Fuera de la transacción: si faltara la tabla del logo, la sincronización no debe fallar.
+  // Fuera de la transacción: si faltara la tabla del logo o del teléfono, la sincronización no debe fallar.
   const logo = await readLogo(ctx);
+  const phones = await readPhones(ctx);
   return withTenant(ctx.tenantId, async (tx) => {
     const tenantId = ctx.tenantId;
     const settings = await readSettings(tx, ctx);
@@ -66,7 +67,7 @@ export async function buildSnapshot(ctx: Ctx, branchId: string, deviceKey: strin
       ? await tx.supervisorNotice.count({ where: { tenantId, resolvedAt: null, OR: [{ branchId: null }, { branchId: { in: ctx.branchIds } }] } })
       : 0;
     return {
-      takenAt: new Date().toISOString(), branchId, settings, logo, openNotices, fiscal: await loadFiscalFacts(tx, ctx),
+      takenAt: new Date().toISOString(), branchId, settings, logo, phones, openNotices, fiscal: await loadFiscalFacts(tx, ctx),
       branches: branches.map((b) => ({ id: b.id, code: b.code, name: b.name, address: b.address, active: b.active })),
       categories: categories.map((c) => ({ id: c.id, name: c.name, tracksExpiry: c.tracksExpiry, attributes: c.attributes as unknown as AttributeDef[] })),
       products: products.map((p) => ({ id: p.id, categoryId: p.categoryId, name: p.name, brand: p.brand, description: p.description, tracksExpiry: p.tracksExpiry, attributes: p.attributes as AttributeValues, active: p.active })),

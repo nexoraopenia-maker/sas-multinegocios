@@ -60,6 +60,32 @@ export async function saveLogo(ctx: Ctx, input: z.infer<typeof logoInput>) {
   });
 }
 
+export const phoneInput = z.object({
+  /** Vacío = teléfono general del negocio. */
+  branchId: z.string().max(64).default(''),
+  phone: z.string().trim().max(30).regex(/^[0-9+()\/ -]*$/, 'Usa solo números, espacios y los signos + ( ) - /')
+    .refine((v) => v === '' || v.replace(/\D/g, '').length >= 6, 'El teléfono necesita al menos 6 dígitos'),
+});
+
+/** Teléfonos configurados por sucursal ('' = negocio). Sin la migración devuelve {}. */
+export const readPhones = (ctx: Ctx): Promise<Record<string, string>> =>
+  withTenant(ctx.tenantId, async (tx) => Object.fromEntries((await tx.contactPhone.findMany({ where: { tenantId: ctx.tenantId } })).map((p) => [p.branchId, p.phone])))
+    .catch(() => ({}));
+
+/** Guarda o quita ('') el teléfono del negocio o de una sucursal. */
+export async function savePhone(ctx: Ctx, input: z.infer<typeof phoneInput>) {
+  need(ctx, 'settings.manage');
+  const { branchId, phone } = input;
+  return withTenant(ctx.tenantId, async (tx) => {
+    if (branchId && !(await tx.branch.findFirst({ where: { tenantId: ctx.tenantId, id: branchId }, select: { id: true } }))) throw notFound('Sucursal');
+    const key = { tenantId: ctx.tenantId, branchId };
+    if (phone) await tx.contactPhone.upsert({ where: { tenantId_branchId: key }, create: { ...key, phone }, update: { phone } });
+    else await tx.contactPhone.deleteMany({ where: key });
+    await audit(tx, ctx, 'settings.phone', 'TenantSettings', ctx.tenantId, { branchId, phone });
+    return { branchId, phone };
+  });
+}
+
 export const branchInput = z.object({
   id: z.string().optional(),
   code: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{2,6}$/, 'Código de 2 a 6 letras o números'),

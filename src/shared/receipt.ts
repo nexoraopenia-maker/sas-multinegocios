@@ -47,3 +47,12 @@ export function receiptModel(fiscal: SaleFiscal | null | undefined): ReceiptMode
   ].join('|');
   return { electronic: true, title, conditions, qr };
 }
+
+/**
+ * Teléfono que se imprime: solo en la boleta electrónica. El de la sucursal de la venta tiene prioridad sobre el
+ * general del negocio. '' = no se muestra (factura, comprobante interno o sin teléfono configurado).
+ */
+export function receiptPhone(fiscal: SaleFiscal | null | undefined, phones: Record<string, string> | undefined, branchId: string): string {
+  if (!receiptModel(fiscal).electronic || fiscal!.docType !== '03') return '';
+  return phones?.[branchId] || phones?.[''] || '';
+}
