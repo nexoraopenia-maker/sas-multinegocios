@@ -31,7 +31,15 @@ export function applyPending(base: Snapshot, items: OutboxItem[]): Snapshot {
         const p = op.payload as Payload<'sale.create'>;
         if (p.branchId !== base.branchId) break;
         for (const i of p.items) takeOut(p.branchId, i.variantId, i.quantity, i.lotId);
-        if (p.customer && !s.customers.some((c) => c.id === p.customer!.id)) s.customers.unshift(p.customer);
+        if (p.customer) {
+          const i = s.customers.findIndex((c) => c.id === p.customer!.id);
+          if (i < 0) s.customers.unshift(p.customer);
+          // Misma regla que el servidor: se corrigen nombre y contacto; el documento solo se completa.
+          else {
+            const old = s.customers[i];
+            s.customers[i] = { ...old, name: p.customer.name || old.name, phone: p.customer.phone || old.phone, email: p.customer.email || old.email, docNumber: old.docNumber || p.customer.docNumber };
+          }
+        }
         if (p.credit && s.receivables) {
           const customerId = p.customer?.id ?? p.customerId ?? '';
           const total = Math.round(p.items.reduce((sum, i) => sum + i.quantity * i.unitPrice - i.discount, 0) * 100) / 100;

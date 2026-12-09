@@ -18,6 +18,7 @@ import { processOperation, registerDevice, type OpResult } from '../domain/sync'
 import { correctionInput, requestCorrection } from '../domain/fiscal-annul';
 import { batchFile, listBatches, sendThenPoll } from '../domain/fiscal-batches';
 import { assertCronSecret, runSunatCron } from '../domain/fiscal-cron';
+import { lookupRuc } from '../domain/ruc';
 import { dispatchPending, documentFile, listDocuments, sendDocument } from '../domain/fiscal-emit';
 import { importOrderInput, listOrders, moveInput, moveOrder, saveOrder } from '../domain/imports';
 import { creditLimitInput, financeSummary, importsStatus, setCreditLimit } from '../domain/credit';
@@ -136,6 +137,7 @@ export const routes: Route[] = [
   { method: 'POST', path: 'settings', handler: async ({ req, ctx }) => admin.saveSettings(ctx, await body(req, admin.settingsInput)) },
   { method: 'GET', path: 'settings/logo', handler: async ({ ctx }) => ({ logo: await admin.readLogo(ctx) }) },
   { method: 'POST', path: 'settings/logo', handler: async ({ req, ctx }) => admin.saveLogo(ctx, await body(req, admin.logoInput)) },
+  { method: 'GET', path: 'ruc/:ruc', module: 'pos', handler: async ({ ctx, params }) => lookupRuc(ctx, params.ruc) },
   { method: 'POST', path: 'settings/phone', handler: async ({ req, ctx }) => admin.savePhone(ctx, await body(req, admin.phoneInput)) },
   { method: 'GET', path: 'branches', handler: async ({ ctx }) => admin.listBranches(ctx) },
   { method: 'POST', path: 'branches', handler: async ({ req, ctx }) => admin.saveBranch(ctx, await body(req, admin.branchInput)) },

@@ -1,11 +1,12 @@
 'use client';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { api } from '@/client/api';
 import { useStore } from '@/client/store';
 import { Field, Modal, Notice, Page, useAction } from '@/client/ui/kit';
 import { brandOf, ProductPicker, stockOf, useItems, type Item } from '@/client/ui/products';
 import { Receipt, type ReceiptData } from '@/client/ui/Receipt';
 import { offersOptionalExpiry } from '@/shared/attributes';
+import { applyRucAnswer, buyerPayload, EMPTY_STATE, pickBuyer, typeInvoiceDocument, type BuyerForm, type BuyerState, type RucAnswer } from '@/shared/buyer';
 import type { SaleFiscal } from '@/shared/receipt';
 import { FISCAL_DOCS, fiscalStatus, NO_FISCAL, type FiscalDoc } from '@/shared/fiscal';
 import { invoiceProblem, isValidRuc } from '@/shared/fiscal-docs';
@@ -36,7 +37,11 @@ export default function Pos() {
   const [cart, setCart] = useState<Line[]>([]);
   const [paying, setPaying] = useState(false);
   const [payments, setPayments] = useState<Pay[]>([]);
-  const [customer, setCustomer] = useState({ id: '', name: '', docNumber: '', phone: '', email: '' });
+  const [buyer, setBuyer] = useState<BuyerState>(EMPTY_STATE);
+  const customer = buyer.form;
+  const setCustomer = (form: BuyerForm) => setBuyer((old) => ({ ...old, form }));
+  /** Respuesta de la consulta de RUC; solo vale mientras coincida con lo escrito. */
+  const [ruc, setRuc] = useState<(RucAnswer & { address: string; status: string; message: string }) | null>(null);
   const [receipt, setReceipt] = useState<ReceiptData | null>(null);
   const { busy, message, setMessage, run } = useAction();
 
@@ -64,13 +69,23 @@ export default function Pos() {
   // Factura: se valida antes de cobrar. Boleta y comprobante interno no cambian.
   const invoice = fiscalDoc === 'FACTURA';
   const invoiceError = invoice
-    ? invoiceProblem({ customer: pickedCustomer ?? (customer.id ? null : customer), lineTotals: totals.lines, creditDueDate: onCredit ? dueDate : null, today: todayISO() })
+    ? invoiceProblem({ customer, lineTotals: totals.lines, creditDueDate: onCredit ? dueDate : null, today: todayISO() })
     : '';
-  /** Al teclear el RUC de un cliente ya registrado se selecciona, para no duplicarlo. */
-  const setDocument = (docNumber: string) => {
-    const known = invoice && isValidRuc(docNumber.trim()) ? s.customers.find((c) => c.docNumber.trim() === docNumber.trim()) : undefined;
-    setCustomer({ ...customer, docNumber, id: known?.id ?? '' });
-  };
+  const typedRuc = customer.docNumber.trim();
+  // Factura con un RUC que no es de un cliente de este dispositivo: se consulta al servidor.
+  const needsLookup = paying && invoice && !buyer.record && isValidRuc(typedRuc);
+  const answer = needsLookup && ruc?.docNumber === typedRuc ? ruc : null;
+  useEffect(() => {
+    if (!needsLookup || !online) return;
+    let stale = false;
+    const timer = setTimeout(() => {
+      api<RucAnswer & { address: string; status: string; message: string }>(`ruc/${typedRuc}`, { timeout: 10_000 })
+        .then((r) => { if (!stale) { setRuc(r); setBuyer((old) => applyRucAnswer(old, r)); } })
+        .catch(() => { if (!stale) setRuc({ source: 'none', docNumber: typedRuc, name: '', phone: '', email: '', address: '', status: '', message: 'No se pudo consultar el RUC: escribe la razón social.' }); });
+    }, 250);
+    return () => { stale = true; clearTimeout(timer); };
+  }, [needsLookup, typedRuc, online]);
+  const setDocument = (docNumber: string) => (invoice ? setBuyer((old) => typeInvoiceDocument(old, docNumber, s.customers)) : setCustomer({ ...customer, docNumber, id: '' }));
   const documentField = (
     <Field key="doc" label={invoice ? 'RUC *' : 'Documento'}><input inputMode={invoice ? 'numeric' : undefined} maxLength={invoice ? 11 : undefined} value={customer.docNumber} onChange={(e) => { setMessage(null); setDocument(e.target.value); }} /></Field>
   );
@@ -145,12 +160,10 @@ export default function Pos() {
 
     const number = await nextNumber();
     const items = cart.map((l) => ({ variantId: l.variantId, quantity: n(l.quantity), unitPrice: round2(unit(l)), discount: round2(n(l.discount)), lotId: l.lotId || null }));
-    const chosen = s.customers.find((c) => c.id === customer.id);
-    const isNew = !chosen && customer.name.trim();
-    const newCustomer = isNew ? { ...customer, id: crypto.randomUUID(), name: customer.name.trim() } : null;
+    const buyerData = buyerPayload(buyer, () => crypto.randomUUID(), fiscalDoc === 'FACTURA');
     const outcome = await submit('sale.create', {
       saleId: crypto.randomUUID(), branchId, series: device!.series, number, cashSessionId: s.cashSession?.id ?? null,
-      customer: newCustomer, customerId: chosen?.id ?? null, items, payments: applied, fiscalDoc: fiscalDoc || null,
+      customer: buyerData.customer, customerId: buyerData.customerId, items, payments: applied, fiscalDoc: fiscalDoc || null,
       credit: onCredit ? { dueDate: dueDate || null, installments } : null,
     });
     const result = outcome.result as { fiscal?: string; fiscalReason?: string; fiscalDocument?: SaleFiscal | null; creditWarning?: string } | undefined;
@@ -162,11 +175,11 @@ export default function Pos() {
     const branch = s.branches.find((b) => b.id === branchId);
     setReceipt({
       series: device!.series, number, occurredAt: new Date().toISOString(), user: user.name, branch: branch?.name ?? '', branchAddress: branch?.address, fiscal: result?.fiscalDocument,
-      customer: chosen ?? newCustomer, subtotal: totals.subtotal, discount: totals.discount, total: totals.total, payments: applied, change,
+      customer: buyerData.shown, subtotal: totals.subtotal, discount: totals.discount, total: totals.total, payments: applied, change,
       items: items.map((i, k) => ({ ...i, description: byId.get(i.variantId)!.label, total: totals.lines[k] })), pending: outcome.state === 'queued', fiscalNote,
       credit: onCredit ? { balance: creditBalance, dueDate: dueDate || null } : undefined,
     });
-    setCart([]); setPaying(false); setFiscalDoc(''); setOnCredit(false); setDueDate(''); setInstallments(1); setCustomer({ id: '', name: '', docNumber: '', phone: '', email: '' });
+    setCart([]); setPaying(false); setFiscalDoc(''); setOnCredit(false); setDueDate(''); setInstallments(1); setBuyer(EMPTY_STATE); setRuc(null);
   });
 
   if (!device) return <Page title="Vender"><p className="msg info">Conéctate una vez para asignar a este dispositivo su serie de comprobantes.</p></Page>;
@@ -305,16 +318,20 @@ export default function Pos() {
           )}
           <details open={invoice || onCredit || undefined}>
             <summary>{invoice ? 'Datos de la factura (obligatorio)' : onCredit ? 'Cliente (obligatorio)' : 'Cliente (opcional)'}</summary>
-            <Field label="Cliente frecuente"><select value={customer.id} onChange={(e) => setCustomer({ ...customer, id: e.target.value })}><option value="">— Nuevo o sin cliente —</option>{s.customers.map((c) => <option key={c.id} value={c.id}>{c.name} {c.docNumber}</option>)}</select></Field>
-            {!customer.id && (
+            <Field label="Cliente frecuente"><select value={customer.id} onChange={(e) => { setMessage(null); setBuyer((old) => pickBuyer(old, s.customers.find((c) => c.id === e.target.value))); }}><option value="">— Nuevo o sin cliente —</option>{buyer.record && !pickedCustomer && <option value={buyer.record.id}>{buyer.record.name} {buyer.record.docNumber}</option>}{s.customers.map((c) => <option key={c.id} value={c.id}>{c.name} {c.docNumber}</option>)}</select></Field>
+            {/* En factura los datos del cliente elegido se muestran y se pueden corregir. */}
+            {(!customer.id || invoice) && (
               <div className="grid2">
                 {invoice ? [documentField, nameField] : [nameField, documentField]}
                 <Field label="Celular"><input inputMode="tel" value={customer.phone} onChange={(e) => setCustomer({ ...customer, phone: e.target.value })} /></Field>
                 <Field label="Correo"><input type="email" value={customer.email} onChange={(e) => setCustomer({ ...customer, email: e.target.value })} /></Field>
               </div>
             )}
-            {invoice && pickedCustomer && <p className="muted">Razón social: <b>{pickedCustomer.name}</b> · RUC: <b>{pickedCustomer.docNumber || '—'}</b></p>}
-            {invoiceError && <p className="msg info" role="status">{invoiceError}{pickedCustomer && !isValidRuc(pickedCustomer.docNumber.trim()) ? ' Elige «Nuevo o sin cliente» e ingresa sus datos.' : ''}</p>}
+            {needsLookup && !answer && <p className="muted" role="status">{online ? 'Consultando el RUC…' : 'Sin conexión: escribe la razón social.'}</p>}
+            {answer?.source === 'none' && <p className="muted">{answer.message}</p>}
+            {answer?.source === 'service' && (answer.address || answer.status) && <p className="muted">{answer.address && <>Dirección fiscal (referencia): {answer.address}<br /></>}{answer.status && <span className={/ACTIVO/i.test(answer.status) && !/NO HABIDO/i.test(answer.status) ? '' : 'warn-text'}>SUNAT: {answer.status}</span>}</p>}
+            {invoice && buyer.record && <p className="muted">Cliente registrado: si corriges sus datos aquí, se actualizan.</p>}
+            {invoiceError && <p className="msg info" role="status">{invoiceError}</p>}
           </details>
           <Notice message={message} />
           <button className="btn primary big" disabled={busy || missing > 0} onClick={confirmSale}>{busy ? 'Registrando…' : 'Confirmar venta'}</button>

@@ -129,8 +129,8 @@ Un equipo sin conexión se entera de una suspensión la próxima vez que se cone
 
 ## Factura electrónica al vender
 1. En *Cobrar*, elige **Factura electrónica** (requiere SUNAT habilitado, configurado y certificado vigente).
-2. Se abren los *Datos de la factura*: **RUC** y **razón social**. Si el RUC ya es de un cliente registrado, se selecciona solo. Un RUC mal escrito, un producto en S/ 0 o un crédito sin vencimiento futuro se avisan antes de cobrar.
+2. Se abren los *Datos de la factura*: **RUC** y **razón social**. Si el RUC es de un cliente registrado se rellenan razón social, celular y correo; si no, se consulta el servicio de RUC (si está configurado). Todo se puede corregir a mano, y las correcciones quedan en la ficha del cliente. Un RUC mal escrito, un producto en S/ 0 o un crédito sin vencimiento futuro se avisan antes de cobrar.
 3. La factura queda numerada (serie F001 o la que configures) y pendiente de envío: se envía desde *Comprobantes SUNAT* o con el envío automático. *Ventas* muestra su número y permite reimprimirla (tras el envío incluye el valor resumen).
 - Sin conexión se imprime como comprobante interno; la factura se genera al sincronizar y se reimprime desde *Ventas*.
 - No se puede convertir en factura una venta ya registrada: anúlala y vuelve a venderla.
-- **Teléfono en la boleta:** *Configuración → Negocio → Teléfono en la boleta*. Puedes poner uno general y, si hay varias sucursales, uno propio para cada una. Sale solo en la boleta electrónica (no en factura ni comprobante interno). Al reimprimir se usa el número configurado en ese momento.
+- **Teléfono en los comprobantes:** *Configuración → Negocio → Teléfono en los comprobantes*. Puedes poner uno general y, si hay varias sucursales, uno propio para cada una. Sale en boletas, facturas y comprobantes internos. Al reimprimir se usa el número configurado en ese momento.

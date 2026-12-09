@@ -96,6 +96,7 @@ Por defecto (`SUNAT_MODE=off`) nada se envía: las boletas y facturas quedan en 
 | `SUNAT_HTTP_URL`, `SUNAT_HTTP_TOKEN` | solo con `SUNAT_MODE=http` | PSE/OSE |
 | `SUNAT_ALLOW_SIMULATION` | vacía | la simulación no tiene valor tributario |
 | `CRON_SECRET` | `openssl rand -hex 24` | sin ella (o con menos de 16 caracteres) el envío automático queda desactivado |
+| `RUC_LOOKUP_URL`, `RUC_LOOKUP_TOKEN` | URL HTTPS del proveedor con `{ruc}` y su token | opcionales: autocompletan la factura; sin ellas solo clientes registrados |
 
 No definas `SUNAT_SOAP_URL` ni `SUNAT_CONSULT_URL` en Vercel: existen solo para pruebas locales y se rechazan en producción.
 

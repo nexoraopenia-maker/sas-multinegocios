@@ -29,7 +29,7 @@ const docLabel = (number: string) => (number.length === 11 ? 'RUC' : number.leng
 export function Receipt({ data, settings, logo, phones, branchId = '' }: { data: ReceiptData; settings: SettingsDto; logo?: string; phones?: Record<string, string>; branchId?: string }) {
   const [format, setFormat] = useState<'ticket' | 'a4'>('ticket');
   const model = receiptModel(data.fiscal);
-  const businessPhone = receiptPhone(data.fiscal, phones, branchId);
+  const businessPhone = receiptPhone(phones, branchId);
   const fiscal = model.electronic ? data.fiscal! : null;
   const number = fiscal ? formatDocNumber(fiscal.series, fiscal.number) : receiptNumber(data.series, data.number);
   const ruc = fiscal?.issuer.ruc || settings.taxId;

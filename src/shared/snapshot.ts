@@ -50,7 +50,7 @@ export interface Snapshot {
   takenAt: string; branchId: string; settings: SettingsDto;
   /** Logo del negocio (data URL) para el comprobante impreso. */
   logo?: string;
-  /** Teléfonos para la boleta por sucursal; la clave '' es el del negocio. */
+  /** Teléfonos para los comprobantes por sucursal; la clave '' es el del negocio. */
   phones?: Record<string, string>;
   branches: BranchDto[]; categories: CategoryDto[];
   products: ProductDto[]; variants: VariantDto[]; lots: LotDto[]; balances: BalanceDto[]; customers: CustomerDto[];

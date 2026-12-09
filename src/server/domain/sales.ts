@@ -92,6 +92,15 @@ export const createSale: Handler<'sale.create'> = async (tx, ctx, p, meta) => {
   let customerId: string | null = null;
   if (p.customer) {
     const found = await tx.customer.findFirst({ where: { tenantId: ctx.tenantId, id: p.customer.id } });
+    if (found) {
+      // Correcciones hechas al cobrar: nombre y contacto. El documento solo se completa si faltaba, nunca se cambia.
+      const next = { name: p.customer.name, phone: p.customer.phone, email: p.customer.email, docNumber: found.docNumber ? '' : p.customer.docNumber };
+      const changes = Object.fromEntries(Object.entries(next).filter(([k, v]) => v && v !== found[k as keyof typeof next]));
+      if (Object.keys(changes).length) {
+        await tx.customer.update({ where: { id: found.id }, data: changes });
+        await audit(tx, ctx, 'customer.update', 'Customer', found.id, { changes, saleId: p.saleId });
+      }
+    }
     customerId = (found ?? (await tx.customer.create({ data: { ...p.customer, tenantId: ctx.tenantId } }))).id;
   } else if (p.customerId) {
     const found = await tx.customer.findFirst({ where: { tenantId: ctx.tenantId, id: p.customerId } });

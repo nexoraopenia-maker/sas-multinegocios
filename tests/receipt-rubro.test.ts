@@ -43,15 +43,13 @@ describe('representación impresa según la condición tributaria', () => {
     expect(receiptModel({ ...fiscal, docType: '01', buyerDocType: '6', buyerDocNumber: '20131312955' })).toMatchObject({ title: 'FACTURA ELECTRÓNICA' });
   });
 
-  it('el teléfono sale solo en la boleta: primero el de la sucursal y, si no tiene, el del negocio', () => {
+  it('el teléfono sale en cualquier comprobante: primero el de la sucursal y, si no tiene, el del negocio', () => {
     const phones = { '': '987 654 321', s2: '(01) 234-5678' };
-    expect(receiptPhone(fiscal, phones, 's1')).toBe('987 654 321');
-    expect(receiptPhone(fiscal, phones, 's2')).toBe('(01) 234-5678');
-    expect(receiptPhone({ ...fiscal, status: 'QUEUED' }, phones, 's1')).toBe('987 654 321');
-    // Factura, comprobante interno y venta sin teléfono configurado no cambian.
-    for (const other of [{ ...fiscal, docType: '01' }, { ...fiscal, status: 'VOIDED' }, null, undefined]) expect(receiptPhone(other, phones, 's2')).toBe('');
-    expect(receiptPhone(fiscal, {}, 's1')).toBe('');
-    expect(receiptPhone(fiscal, undefined, 's1')).toBe('');
+    expect(receiptPhone(phones, 's1')).toBe('987 654 321');
+    expect(receiptPhone(phones, 's2')).toBe('(01) 234-5678');
+    expect(receiptPhone({ s2: '(01) 234-5678' }, 's1')).toBe('');
+    expect(receiptPhone({}, 's1')).toBe('');
+    expect(receiptPhone(undefined, 's1')).toBe('');
   });
 });
 

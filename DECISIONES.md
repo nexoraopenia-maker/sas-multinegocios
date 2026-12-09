@@ -278,4 +278,10 @@ Fecha de construcción: 2026-11-26. Las fases se ejecutaron seguidas; aquí se r
 
 ## Teléfono en la boleta (2026-12-09)
 - No existía teléfono del negocio ni de la sucursal (solo el del cliente). Tabla `ContactPhone` (migración `20261211000000_contact_phone`, RLS, en el respaldo; `branchId` vacío = negocio), aparte como el logo para no depender del orden de despliegue.
-- Se imprime solo en la boleta electrónica (`receiptPhone`), con prioridad para el de la sucursal de la venta; factura y comprobante interno no cambian. La reimpresión usa el valor vigente, igual que logo y dirección. Una venta sin conexión se imprime como interna y por eso sin teléfono.
+- Se imprime en boletas, facturas y comprobantes internos (`receiptPhone`; al principio solo en la boleta), con prioridad para el de la sucursal de la venta. La reimpresión usa el valor vigente, igual que logo y dirección.
+
+## Autocompletado por RUC (2026-12-09)
+- Orden: clientes del dispositivo, clientes del negocio en el servidor (la copia local solo trae los 500 más recientes) y un servicio externo **opcional** (`RUC_LOOKUP_URL` con `{ruc}`, `RUC_LOOKUP_TOKEN`). SUNAT no tiene API oficial; no se eligió proveedor ni se probó ninguno real. Se aceptan los formatos habituales (`razonSocial` o `nombre_o_razon_social`, en la raíz o en `data`). Caché de 10 min, 6 s de espera; si falla, se escribe a mano.
+- Al proveedor solo se envía el RUC. Requiere permiso de venta y facturación habilitada.
+- La consulta no pisa lo escrito a mano. Dirección y estado del contribuyente son informativos: no se guardan ni se imprimen (el cliente no tiene campo de dirección).
+- Al cobrar con factura se pueden corregir nombre, celular y correo del cliente (auditado `customer.update`). El documento de una ficha solo se completa si faltaba: otro RUC crea otro cliente.

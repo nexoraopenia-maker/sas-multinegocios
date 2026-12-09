@@ -99,8 +99,8 @@ function PhoneCard() {
       await sync(); setTyped({});
       return 'Teléfono guardado';
     }); }}>
-      <h2>Teléfono en la boleta</h2>
-      <p className="muted">Se imprime en la boleta electrónica, también al reimprimirla. La sucursal sin número propio usa el del negocio.</p>
+      <h2>Teléfono en los comprobantes</h2>
+      <p className="muted">Se imprime en boletas, facturas y comprobantes internos, también al reimprimirlos. La sucursal sin número propio usa el del negocio.</p>
       <div className="grid3">
         {rows.map((r) => <Field key={r.key} label={r.label}><input type="tel" inputMode="tel" maxLength={30} value={value(r.key)} readOnly={!can('settings.manage')} onChange={(e) => setTyped({ ...typed, [r.key]: e.target.value })} /></Field>)}
       </div>
