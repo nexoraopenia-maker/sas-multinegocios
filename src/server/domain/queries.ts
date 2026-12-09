@@ -1,3 +1,5 @@
+import { DOC_TYPE_LABELS, formatDocNumber } from '@/shared/fiscal-docs';
+import { readLogo } from './admin';
 import type { AttributeDef, AttributeValues } from '@/shared/attributes';
 import { DEFAULT_LABEL, type LabelFormat, type Snapshot, type SettingsDto } from '@/shared/snapshot';
 import { todayISO } from '@/shared/stock';
@@ -6,7 +8,7 @@ import { withTenant, type Tx } from '../db';
 import { notFound, forbidden } from '../errors';
 import { expectedTotals } from './cash';
 import { loadSchedules } from './credit';
-import { loadFiscalFacts } from './fiscal';
+import { loadFiscalFacts, saleFiscal } from './fiscal';
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 const day = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
@@ -31,6 +33,8 @@ export async function buildSnapshot(ctx: Ctx, branchId: string, deviceKey: strin
   const wholesale = ctx.features.modules.wholesale && ctx.permissions.has('prices.view');
   const seePrices = ctx.permissions.has('prices.view');
   const creditOn = ctx.features.modules.credit;
+  // Fuera de la transacción: si faltara la tabla del logo, la sincronización no debe fallar.
+  const logo = await readLogo(ctx);
   return withTenant(ctx.tenantId, async (tx) => {
     const tenantId = ctx.tenantId;
     const settings = await readSettings(tx, ctx);
@@ -62,7 +66,7 @@ export async function buildSnapshot(ctx: Ctx, branchId: string, deviceKey: strin
       ? await tx.supervisorNotice.count({ where: { tenantId, resolvedAt: null, OR: [{ branchId: null }, { branchId: { in: ctx.branchIds } }] } })
       : 0;
     return {
-      takenAt: new Date().toISOString(), branchId, settings, openNotices, fiscal: await loadFiscalFacts(tx, ctx),
+      takenAt: new Date().toISOString(), branchId, settings, logo, openNotices, fiscal: await loadFiscalFacts(tx, ctx),
       branches: branches.map((b) => ({ id: b.id, code: b.code, name: b.name, address: b.address, active: b.active })),
       categories: categories.map((c) => ({ id: c.id, name: c.name, tracksExpiry: c.tracksExpiry, attributes: c.attributes as unknown as AttributeDef[] })),
       products: products.map((p) => ({ id: p.id, categoryId: p.categoryId, name: p.name, brand: p.brand, description: p.description, tracksExpiry: p.tracksExpiry, attributes: p.attributes as AttributeValues, active: p.active })),
@@ -127,7 +131,13 @@ export async function listSales(ctx: Ctx, f: RangeFilter) {
       orderBy: { occurredAt: 'desc' }, take: 300, include: { payments: true },
     });
     const names = await userNames(tx, ctx);
+    const issued = await tx.electronicDocument.findMany({
+      where: { tenantId: ctx.tenantId, saleId: { in: rows.map((r) => r.id) }, docType: { in: ['01', '03'] }, status: { not: 'VOIDED' } },
+      select: { saleId: true, docType: true, series: true, number: true, status: true },
+    });
+    const documents = new Map(issued.flatMap((d) => (d.series && d.number ? [[d.saleId, `${DOC_TYPE_LABELS[d.docType]} ${formatDocNumber(d.series, d.number)}${d.status === 'REJECTED' ? ' (rechazada)' : ''}`]] : [])));
     return rows.map((s) => ({
+      document: documents.get(s.id) ?? null,
       id: s.id, branchId: s.branchId, series: s.series, number: s.number, total: Number(s.total), status: s.status,
       user: names.get(s.userId) ?? '', occurredAt: s.occurredAt.toISOString(), methods: [...new Set(s.payments.filter((p) => Number(p.amount) > 0).map((p) => p.method))],
     }));
@@ -146,6 +156,7 @@ export async function saleDetail(ctx: Ctx, id: string) {
     const vouchers = await tx.voucher.findMany({ where: { tenantId: ctx.tenantId, returnId: { in: returns.map((r) => r.id) } } });
     const names = await userNames(tx, ctx);
     return {
+      fiscal: await saleFiscal(tx, ctx, id),
       id: s.id, branchId: s.branchId, series: s.series, number: s.number, status: s.status, voidReason: s.voidReason,
       subtotal: Number(s.subtotal), discount: Number(s.discount), total: Number(s.total), occurredAt: s.occurredAt.toISOString(), user: names.get(s.userId) ?? '',
       customer: customer ? { name: customer.name, docNumber: customer.docNumber, phone: customer.phone, email: customer.email } : null,

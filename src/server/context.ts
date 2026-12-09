@@ -13,6 +13,8 @@ export interface Ctx {
   permissions: Set<Permission>;
   branchIds: string[];
   features: Features;
+  /** Rubro del negocio (ausente en tareas del sistema). */
+  businessType?: string;
   /** Sesión de soporte del SuperAdmin: identifica a quien actúa. Todo lo que se audita queda marcado. */
   support?: { actorId: string; actorEmail: string; startedAt: string; expiresAt: string };
 }

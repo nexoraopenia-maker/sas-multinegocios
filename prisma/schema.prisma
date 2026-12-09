@@ -193,6 +193,13 @@ model TenantSettings {
   labelFormat          Json
 }
 
+/// Logo del negocio (data URL) para el comprobante impreso. Aparte de TenantSettings para tolerar el despliegue sin migrar.
+model BusinessLogo {
+  tenantId  String   @id
+  data      String
+  updatedAt DateTime @default(now()) @updatedAt
+}
+
 model Counter {
   tenantId String
   key      String

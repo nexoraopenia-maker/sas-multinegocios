@@ -129,6 +129,15 @@ input.qty { width: 100px; flex: none; text-align: right; }
 .receipt { background: #fff; color: #000; border: 1px solid var(--line); border-radius: 8px; padding: .75rem; margin: 0 auto; width: 100%; }
 .receipt.ticket { max-width: 80mm; font-size: 12px; } .receipt.a4 { font-size: 14px; }
 .receipt header, .receipt footer { text-align: center; } .receipt small { color: #333; }
+.tag.brand-tag { margin-left: 0; background: var(--info-soft); color: var(--info); }
+.receipt .logo { display: block; margin: 0 auto .3rem; max-width: 60%; max-height: 22mm; object-fit: contain; }
+.receipt .brand-name { font-size: 1.15em; }
+.receipt .doc-title { display: flex; flex-direction: column; text-align: center; margin: .5rem 0; padding: .35rem 0; border-top: 1px solid #000; border-bottom: 1px solid #000; }
+.receipt .doc-flag { text-align: center; font-weight: 700; }
+.receipt dl.meta dt { color: #333; } .receipt dl.meta dd { text-align: right; overflow-wrap: anywhere; }
+.receipt .in-words { margin: .4rem 0; font-size: .92em; }
+.receipt .qr { display: block; margin: .5rem auto .3rem; width: 30mm; height: 30mm; }
+.receipt .hash { font-size: .85em; overflow-wrap: anywhere; } .receipt .condition { font-weight: 600; }
 .receipt table { font-size: inherit; } .receipt th, .receipt td { padding: .2rem; border-bottom: 1px dashed #999; color: #000; } .receipt dl .total { font-size: 1.25em; }
 .labels { display: grid; gap: 2mm; overflow-x: auto; margin-top: 1rem; }
 .label { background: #fff; color: #000; border: 1px dashed #bbb; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1mm; padding: 1mm; overflow: hidden; font-size: 9px; text-align: center; break-inside: avoid; }

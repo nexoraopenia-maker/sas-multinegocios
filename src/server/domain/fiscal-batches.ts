@@ -14,6 +14,8 @@ import { chooseProvider, ProviderRejectedXml, ProviderUnavailable, type Batch, t
 import { ACCEPTED, afterResult, day, dbDate, loadIssuer, needFiscalAdmin, RETRY_MINUTES, SENDING_TIMEOUT_MS, sendLock, supportBlock } from './fiscal-common';
 import { loadFiscalFacts } from './fiscal';
 import { withinVoidWindow, createCreditNote } from './fiscal-annul';
+import { buildPayload } from './fiscal-payload';
+import { buildCreditNoteXml, buildInvoiceXml, sunatFileName } from '../sunat/ubl';
 import { notice } from './stock';
 
 /** Máximo de líneas por resumen o baja. */
@@ -81,10 +83,22 @@ async function createBatch(tx: Tx, ctx: Ctx, kind: 'SUMMARY' | 'VOID', reference
   });
   await tx.electronicBatchLine.createMany({ data: group.map((g, i) => ({ tenantId: ctx.tenantId, batchId: row.id, documentId: g.doc.id, action: g.action, line: i + 1 })) });
   for (const { doc, action } of group) {
+    // Cada boleta y su nota conservan su propio XML firmado (y su hash para la representación impresa).
+    let own = {};
+    if (action === 'ADD') {
+      try {
+        const payload = await buildPayload(tx, ctx, doc.id);
+        const file = sign(sunatFileName(payload), payload.type === '07' ? buildCreditNoteXml(payload) : buildInvoiceXml(payload));
+        own = { xml: file.xml, xmlName: file.name, hash: file.hash };
+      } catch (e) {
+        // No impide informar la boleta en el resumen.
+        if (!(e instanceof AppError)) throw e;
+      }
+    }
     await tx.electronicDocument.update({
       where: { id: doc.id },
       data: action === 'ADD'
-        ? { status: 'IN_BATCH', batchId: row.id, environment, providerMode: mode, detail: `En ${name}`, nextAttemptAt: null, attempts: { increment: 1 }, lastAttemptAt: new Date() }
+        ? { ...own, status: 'IN_BATCH', batchId: row.id, environment, providerMode: mode, detail: `En ${name}`, nextAttemptAt: null, attempts: { increment: 1 }, lastAttemptAt: new Date() }
         : { annulment: 'SENT', batchId: row.id },
     });
   }

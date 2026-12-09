@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { attributeDefSchema, validateAttributes, type AttributeDef } from '@/shared/attributes';
+import { attributeDefSchema, validateAttributes, type AttributeDef, offersOptionalExpiry } from '@/shared/attributes';
 import { internalBarcode, internalSku } from '@/shared/codes';
 import { audit } from '../audit';
 import { need, needBranch, needModule, type Ctx } from '../context';
@@ -11,6 +11,8 @@ export const categoryInput = z.object({
   id: z.string().optional(),
   name: z.string().trim().min(1).max(60),
   tracksExpiry: z.boolean().default(false),
+  /** Aplicar el control de vencimiento de la categoría a todos sus productos, aunque no haya cambiado. */
+  applyExpiry: z.boolean().optional(),
   attributes: z.array(attributeDefSchema).max(30),
 });
 
@@ -26,7 +28,8 @@ export async function saveCategory(ctx: Ctx, input: z.infer<typeof categoryInput
       if (!found) throw notFound('Categoría');
       await tx.category.update({ where: { id: found.id }, data });
       // Activar el control de vencimiento en la categoría lo aplica a sus productos; desactivarlo también.
-      if (found.tracksExpiry !== input.tracksExpiry) {
+      // `applyExpiry` permite alinear productos que quedaron distintos de su categoría.
+      if (found.tracksExpiry !== input.tracksExpiry || input.applyExpiry) {
         await tx.product.updateMany({ where: { tenantId: ctx.tenantId, categoryId: found.id }, data: { tracksExpiry: input.tracksExpiry } });
       }
       return { id: found.id };
@@ -156,9 +159,10 @@ export async function saveProductTx(tx: Tx, ctx: Ctx, input: ProductInput) {
       needBranch(ctx, input.branchId);
       let lotId: string | null = null;
       if (input.tracksExpiry && !v.expiresAt) throw new AppError('Indica la fecha de vencimiento del stock inicial');
-      if (v.expiresAt || v.lotCode) {
+      const expiresAt = input.tracksExpiry || offersOptionalExpiry(ctx.businessType) ? v.expiresAt : undefined;
+      if (expiresAt || v.lotCode) {
         const lot = await tx.lot.create({
-          data: { tenantId: ctx.tenantId, variantId: saved.id, code: v.lotCode || `V-${v.expiresAt}`, expiresAt: v.expiresAt ? new Date(`${v.expiresAt}T00:00:00Z`) : null },
+          data: { tenantId: ctx.tenantId, variantId: saved.id, code: v.lotCode || `V-${expiresAt}`, expiresAt: expiresAt ? new Date(`${expiresAt}T00:00:00Z`) : null },
         });
         lotId = lot.id;
       }

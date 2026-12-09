@@ -1,4 +1,5 @@
 'use client';
+import { offersOptionalExpiry } from '@/shared/attributes';
 import { useState } from 'react';
 import { api } from '@/client/api';
 import { useStore } from '@/client/store';
@@ -126,7 +127,7 @@ export default function Imports() {
 }
 
 function ReceiveModal({ order, onClose, onDone }: { order: Order; onClose: () => void; onDone: () => void }) {
-  const { view, branchId, submitOnline } = useStore();
+  const { view, branchId, submitOnline, user } = useStore();
   const { byId } = useItems();
   const [lots, setLots] = useState<Record<string, { lotCode: string; expiresAt: string }>>({});
   const { busy, message, run } = useAction();
@@ -142,7 +143,7 @@ function ReceiveModal({ order, onClose, onDone }: { order: Order; onClose: () =>
             <b>{item?.label}</b>
             <small>{i.quantity} unidades · costo unitario en almacén {lines[k].landedUnit.toFixed(2)}</small>
             <div className="grid2">
-              <Field label={item?.product.tracksExpiry ? 'Vence *' : 'Vence (opcional)'}><input type="date" value={lots[i.variantId]?.expiresAt ?? ''} onChange={(e) => setLots({ ...lots, [i.variantId]: { lotCode: lots[i.variantId]?.lotCode ?? '', expiresAt: e.target.value } })} /></Field>
+              {(item?.product.tracksExpiry || offersOptionalExpiry(user.businessType)) && <Field label={item?.product.tracksExpiry ? 'Vence *' : 'Vence (opcional)'}><input type="date" value={lots[i.variantId]?.expiresAt ?? ''} onChange={(e) => setLots({ ...lots, [i.variantId]: { lotCode: lots[i.variantId]?.lotCode ?? '', expiresAt: e.target.value } })} /></Field>}
               <Field label="Lote (opcional)"><input value={lots[i.variantId]?.lotCode ?? ''} onChange={(e) => setLots({ ...lots, [i.variantId]: { expiresAt: lots[i.variantId]?.expiresAt ?? '', lotCode: e.target.value } })} /></Field>
             </div>
           </div>

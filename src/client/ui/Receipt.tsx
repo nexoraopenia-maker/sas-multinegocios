@@ -1,37 +1,59 @@
 'use client';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import bwip from 'bwip-js/browser';
+import { amountInWords } from '@/shared/amount-words';
 import { receiptNumber } from '@/shared/codes';
+import { formatDocNumber, IGV_RATE } from '@/shared/fiscal-docs';
 import { money } from '@/shared/money';
 import { PAYMENT_LABELS, type PaymentMethodT } from '@/shared/operations';
+import { receiptModel, type SaleFiscal } from '@/shared/receipt';
 import type { SettingsDto } from '@/shared/snapshot';
-import { when } from './kit';
 
 export interface ReceiptData {
-  series: string; number: number; occurredAt: string; status?: string; user: string; branch: string;
+  series: string; number: number; occurredAt: string; status?: string; user: string; branch: string; branchAddress?: string;
   customer?: { name: string; docNumber: string; phone: string; email: string } | null;
   items: { description: string; quantity: number; unitPrice: number; discount: number; total: number }[];
   subtotal: number; discount: number; total: number; payments: { method: PaymentMethodT; amount: number }[]; change?: number; pending?: boolean;
-  /** Estado del comprobante electrónico pedido, si se pidió uno. */
+  /** Comprobante electrónico de la venta, si se emitió. */
+  fiscal?: SaleFiscal | null;
+  /** Aviso en pantalla sobre el comprobante electrónico pedido. */
   fiscalNote?: string;
   /** Venta al crédito: saldo pendiente de cobro. */
   credit?: { balance: number; dueDate: string | null };
 }
 
-const asText = (r: ReceiptData, s: SettingsDto) => [
-  s.legalName, `Comprobante interno ${receiptNumber(r.series, r.number)}`, when(r.occurredAt),
-  ...r.items.map((i) => `${i.quantity} x ${i.description}: ${money(i.total)}`), `TOTAL: ${money(r.total)}`, s.ticketFooter,
-].filter(Boolean).join('\n');
+const date = (iso: string) => new Date(iso).toLocaleDateString('es-PE', { timeZone: 'America/Lima', day: '2-digit', month: '2-digit', year: 'numeric' });
+const time = (iso: string) => new Date(iso).toLocaleTimeString('es-PE', { timeZone: 'America/Lima', hour: '2-digit', minute: '2-digit', hour12: false });
+const docLabel = (number: string) => (number.length === 11 ? 'RUC' : number.length === 8 ? 'DNI' : 'Doc.');
 
-export function Receipt({ data, settings }: { data: ReceiptData; settings: SettingsDto }) {
+export function Receipt({ data, settings, logo }: { data: ReceiptData; settings: SettingsDto; logo?: string }) {
   const [format, setFormat] = useState<'ticket' | 'a4'>('ticket');
-  const share = encodeURIComponent(asText(data, settings));
+  const model = receiptModel(data.fiscal);
+  const fiscal = model.electronic ? data.fiscal! : null;
+  const number = fiscal ? formatDocNumber(fiscal.series, fiscal.number) : receiptNumber(data.series, data.number);
+  const ruc = fiscal?.issuer.ruc || settings.taxId;
+  const legalName = fiscal?.issuer.legalName ?? '';
+  const buyer = fiscal
+    ? { name: fiscal.buyerName || 'CLIENTES VARIOS', doc: fiscal.buyerDocNumber }
+    : { name: data.customer?.name || 'CLIENTES VARIOS', doc: data.customer?.docNumber ?? '' };
+  const qr = useMemo(() => {
+    if (!model.qr) return '';
+    try { return `data:image/svg+xml;utf8,${encodeURIComponent(bwip.toSVG({ bcid: 'qrcode', text: model.qr, scale: 2 }))}`; } catch { return ''; }
+  }, [model.qr]);
+
+  const share = encodeURIComponent([
+    settings.legalName, `${model.title} ${number}`, `${date(data.occurredAt)} ${time(data.occurredAt)}`,
+    ...data.items.map((i) => `${i.quantity} x ${i.description}: ${money(i.total)}`), `TOTAL: ${money(data.total)}`, ...model.conditions, settings.ticketFooter,
+  ].filter(Boolean).join('\n'));
   const phone = data.customer?.phone.replace(/\D/g, '') ?? '';
   const offline = typeof navigator !== 'undefined' && !navigator.onLine;
-  // CSS no admite alto automático de página: se estima según las líneas del ticket.
-  const ticketHeight = 95 + data.items.reduce((h, i) => h + 6 + Math.floor(i.description.length / 22) * 4 + (i.discount > 0 ? 4 : 0), 0) + data.payments.length * 5;
+  // CSS no admite alto automático de página: se estima según el contenido del ticket.
+  const ticketHeight = 130 + (logo ? 22 : 0) + (qr ? 42 : 0) + (fiscal?.payment?.type === 'Crédito' ? fiscal.payment.installments.length * 5 : 0)
+    + data.items.reduce((h, i) => h + 6 + Math.floor(i.description.length / 22) * 4 + (i.discount > 0 ? 4 : 0), 0) + data.payments.length * 5;
   const sharing = (href: string, label: string) => offline
     ? <button type="button" className="btn" disabled title="Requiere conexión">{label} (sin conexión)</button>
     : <a className="btn" href={href} target="_blank" rel="noreferrer">{label}</a>;
+
   return (
     <div className="stack">
       <style>{format === 'ticket' ? `@page{size:80mm ${ticketHeight}mm;margin:3mm}` : '@page{size:A4;margin:15mm}'}</style>
@@ -39,27 +61,53 @@ export function Receipt({ data, settings }: { data: ReceiptData; settings: Setti
         <select value={format} onChange={(e) => setFormat(e.target.value as 'ticket' | 'a4')} aria-label="Formato"><option value="ticket">Ticket 80 mm</option><option value="a4">A4</option></select>
         <button type="button" className="btn primary" onClick={() => window.print()}>🖨️ Imprimir</button>
         {sharing(`https://wa.me/${phone.length === 9 ? `51${phone}` : phone}?text=${share}`, 'WhatsApp')}
-        {sharing(`mailto:${data.customer?.email ?? ''}?subject=${encodeURIComponent(`Comprobante ${receiptNumber(data.series, data.number)}`)}&body=${share}`, 'Correo')}
+        {sharing(`mailto:${data.customer?.email ?? ''}?subject=${encodeURIComponent(`${model.title} ${number}`)}&body=${share}`, 'Correo')}
       </div>
+      {data.fiscalNote && <p className="no-print msg info">{data.fiscalNote}</p>}
       <article className={`receipt print-area ${format}`}>
-        <header><b>{settings.legalName}</b>{settings.taxId && <div>RUC {settings.taxId}</div>}<div>{data.branch}</div></header>
-        <p><b>COMPROBANTE INTERNO {receiptNumber(data.series, data.number)}</b><br />{when(data.occurredAt)} · {data.user}
-          {data.customer && <><br />Cliente: {data.customer.name} {data.customer.docNumber}</>}
-          {data.status === 'VOIDED' && <><br /><b>*** ANULADO ***</b></>}
-        </p>
-        {data.fiscalNote && <p className="no-print msg info">{data.fiscalNote}</p>}
+        <header>
+          {/* eslint-disable-next-line @next/next/no-img-element -- data URL guardada por el negocio; funciona sin conexión */}
+          {logo && <img className="logo" src={logo} alt={`Logo de ${settings.legalName}`} />}
+          <b className="brand-name">{settings.legalName}</b>
+          {legalName && legalName !== settings.legalName && <div>{legalName}</div>}
+          {ruc && <div>RUC {ruc}</div>}
+          {fiscal?.issuer.address && <div>{fiscal.issuer.address}</div>}
+          <div>Sucursal: {data.branch}{data.branchAddress && data.branchAddress !== fiscal?.issuer.address ? ` · ${data.branchAddress}` : ''}</div>
+        </header>
+        <div className="doc-title"><b>{model.title}</b><b>{number}</b></div>
+        {data.status === 'VOIDED' && <p className="doc-flag">*** VENTA ANULADA ***</p>}
+        <dl className="meta">
+          <div><dt>Fecha</dt><dd>{date(data.occurredAt)} {time(data.occurredAt)}</dd></div>
+          <div><dt>Cajero(a)</dt><dd>{data.user}</dd></div>
+          {fiscal && <div><dt>Venta</dt><dd>{receiptNumber(data.series, data.number)}</dd></div>}
+          <div><dt>{fiscal?.docType === '01' ? 'Razón social' : 'Cliente'}</dt><dd>{buyer.name}</dd></div>
+          {buyer.doc && <div><dt>{docLabel(buyer.doc)}</dt><dd>{buyer.doc}</dd></div>}
+          {fiscal?.payment && <div><dt>Forma de pago</dt><dd>{fiscal.payment.type}</dd></div>}
+          {fiscal?.payment?.type === 'Crédito' && fiscal.payment.installments.map((c, n) => <div key={n}><dt>Cuota {n + 1}{c.dueDate ? ` · ${c.dueDate}` : ''}</dt><dd>{money(c.amount)}</dd></div>)}
+        </dl>
         <table><thead><tr><th>Cant.</th><th>Descripción</th><th className="num">P. unit.</th><th className="num">Importe</th></tr></thead>
           <tbody>{data.items.map((i, n) => <tr key={n}><td>{i.quantity}</td><td>{i.description}{i.discount > 0 && <small>Desc. {money(i.discount)}</small>}</td><td className="num">{i.unitPrice.toFixed(2)}</td><td className="num">{i.total.toFixed(2)}</td></tr>)}</tbody>
         </table>
-        <dl>
+        <dl className="totals">
           <div><dt>Subtotal</dt><dd>{money(data.subtotal)}</dd></div>
           {data.discount > 0 && <div><dt>Descuento</dt><dd>-{money(data.discount)}</dd></div>}
+          {fiscal && <div><dt>Op. gravada</dt><dd>{money(fiscal.taxable)}</dd></div>}
+          {fiscal && <div><dt>IGV ({Math.round(IGV_RATE * 100)}%)</dt><dd>{money(fiscal.igv)}</dd></div>}
           <div className="total"><dt>TOTAL</dt><dd>{money(data.total)}</dd></div>
+        </dl>
+        <p className="in-words">{amountInWords(data.total, settings.currency)}</p>
+        <dl>
           {data.payments.map((p, n) => <div key={n}><dt>{PAYMENT_LABELS[p.method]}</dt><dd>{money(p.amount)}</dd></div>)}
           {data.credit && <div className="total"><dt>A CRÉDITO · saldo{data.credit.dueDate ? ` (vence ${data.credit.dueDate})` : ''}</dt><dd>{money(data.credit.balance)}</dd></div>}
           {!!data.change && <div><dt>Vuelto</dt><dd>{money(data.change)}</dd></div>}
         </dl>
-        <footer>{settings.ticketFooter}<br /><small>Documento sin valor tributario.</small></footer>
+        <footer>
+          {/* eslint-disable-next-line @next/next/no-img-element -- QR generado en el dispositivo */}
+          {qr && <img className="qr" src={qr} alt="Código QR del comprobante electrónico" />}
+          {fiscal?.hash && <div className="hash">Resumen: {fiscal.hash}</div>}
+          {model.conditions.map((c) => <div key={c} className="condition">{c}</div>)}
+          {settings.ticketFooter && <div>{settings.ticketFooter}</div>}
+        </footer>
       </article>
     </div>
   );

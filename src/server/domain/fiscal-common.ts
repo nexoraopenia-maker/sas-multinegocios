@@ -53,13 +53,17 @@ export async function loadIssuer(tx: Tx, ctx: Ctx) {
   const config = await tx.sunatConfig.findUniqueOrThrow({ where: { tenantId: ctx.tenantId } });
   const settings = await tx.tenantSettings.findUniqueOrThrow({ where: { tenantId: ctx.tenantId } });
   const environment = config.environment === 'PRODUCCION' ? 'PRODUCCION' as const : 'BETA' as const;
+  // Abrir el .pfx es costoso: una sola vez por carga, aunque se firmen cientos de documentos.
+  let certificate: ReturnType<typeof loadCertificate> | null = null;
   return {
     config, environment,
     issuer: { ruc: config.ruc, legalName: (config.legalName || settings.legalName).trim(), address: config.address, ubigeo: config.ubigeo, email: config.contactEmail },
     sign(name: string, xml: string) {
       if (!this.issuer.legalName) throw new AppError('Completa la razón social del emisor (Configuración → SUNAT).');
-      const certificate = loadCertificate(decryptSecret(config.certificateEnc), decryptSecret(config.certPasswordEnc));
-      assertUsableCertificate(certificate, config.ruc);
+      if (!certificate) {
+        certificate = loadCertificate(decryptSecret(config.certificateEnc), decryptSecret(config.certPasswordEnc));
+        assertUsableCertificate(certificate, config.ruc);
+      }
       return { name, ...signXml(xml, certificate) };
     },
     sol: (): NonNullable<Submission['sol']> => ({ username: `${config.ruc}${config.solUser}`, password: decryptSecret(config.solPasswordEnc) }),

@@ -46,7 +46,7 @@ const attr = (key: string, label: string, extra: Partial<AttributeDef> = {}): At
   ({ key, label, type: 'text', options: [], required: false, perVariant: true, ...extra });
 
 export const BUSINESS_TYPES = {
-  joyeria: 'Joyería', ropa: 'Ropa', zapatillas: 'Zapatillas', comercio: 'Comercio general', mixta: 'Tienda mixta',
+  joyeria: 'Joyería', ropa: 'Ropa', zapatillas: 'Zapatillas', comercio: 'Comercio general', mixta: 'Tienda mixta', autopartes: 'Autopartes y repuestos',
 } as const;
 export type BusinessType = keyof typeof BUSINESS_TYPES;
 
@@ -60,6 +60,10 @@ const T: Record<string, CategoryTemplate> = {
   zapatillas: { name: 'Zapatillas', tracksExpiry: false, attributes: [attr('talla', 'Talla'), attr('color', 'Color'), attr('modelo', 'Modelo')] },
   general: { name: 'General', tracksExpiry: false, attributes: [attr('presentacion', 'Presentación')] },
   alimentos: { name: 'Alimentos y bebidas', tracksExpiry: true, attributes: [attr('presentacion', 'Presentación'), attr('sabor', 'Sabor')] },
+  repuestos: { name: 'Repuestos', tracksExpiry: false, attributes: [
+    attr('numero_parte', 'N.º de parte (OEM)'), attr('vehiculo', 'Vehículo compatible', { perVariant: false }), attr('posicion', 'Posición / lado')] },
+  // Sin vencimiento de partida: cada negocio lo activa en la categoría o el producto si lo necesita.
+  fluidos: { name: 'Lubricantes y fluidos', tracksExpiry: false, attributes: [attr('presentacion', 'Presentación'), attr('especificacion', 'Especificación / viscosidad')] },
 };
 
 /** Categorías iniciales según rubro. El negocio puede editarlas o crear otras. */
@@ -69,6 +73,18 @@ export function categoryTemplates(type: BusinessType): CategoryTemplate[] {
     case 'ropa': return [T.ropa, T.general];
     case 'zapatillas': return [T.zapatillas, T.general];
     case 'mixta': return [T.ropa, T.alimentos, T.general];
+    case 'autopartes': return [T.repuestos, T.fluidos, T.general];
     default: return [T.general, T.alimentos];
   }
+}
+
+/**
+ * Lote y vencimiento opcionales en productos que NO controlan vencimiento. En autopartes no se ofrecen ni se guardan
+ * fechas: solo cuentan las de productos con el control activado. Los demás rubros no cambian.
+ */
+export const offersOptionalExpiry = (businessType?: string) => businessType !== 'autopartes';
+
+/** Categoría preseleccionada en un producto nuevo: en autopartes, una sin vencimiento. */
+export function defaultCategory<T extends { tracksExpiry: boolean }>(categories: T[], businessType?: string): T | undefined {
+  return (offersOptionalExpiry(businessType) ? undefined : categories.find((c) => !c.tracksExpiry)) ?? categories[0];
 }

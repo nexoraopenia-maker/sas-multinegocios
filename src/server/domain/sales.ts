@@ -1,3 +1,4 @@
+import { saleFiscal } from './fiscal';
 import { randomBytes } from 'node:crypto';
 import { money, round2, round3, saleTotals } from '@/shared/money';
 import { wholesaleApplies } from '@/shared/pricing';
@@ -195,7 +196,8 @@ export const createSale: Handler<'sale.create'> = async (tx, ctx, p, meta) => {
         `Venta ${receiptNumber(p.series, p.number)}: no se pudo emitir ${FISCAL_DOCS[p.fiscalDoc].label.toLowerCase()}. ${fiscalReason} Quedó como comprobante interno.`, p.branchId, { saleId: p.saleId });
     }
   }
-  return { saleId: p.saleId, receipt: receiptNumber(p.series, p.number), total: totals.total, fiscal, fiscalReason, creditBalance, creditWarning };
+  const fiscalDocument = fiscal === 'QUEUED' ? await saleFiscal(tx, ctx, p.saleId) : null;
+  return { saleId: p.saleId, receipt: receiptNumber(p.series, p.number), total: totals.total, fiscal, fiscalReason, fiscalDocument, creditBalance, creditWarning };
 };
 
 async function openSession(tx: Parameters<Handler<'sale.void'>>[0], ctx: Ctx, id: string | null | undefined, branchId: string) {

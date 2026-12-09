@@ -5,16 +5,18 @@ import { useStore } from '@/client/store';
 import { Empty, Field, Modal, Notice, Page, useAction, useLoad, when } from '@/client/ui/kit';
 import { Receipt } from '@/client/ui/Receipt';
 import { receiptNumber } from '@/shared/codes';
+import type { SaleFiscal } from '@/shared/receipt';
 import { money } from '@/shared/money';
 import { PAYMENT_LABELS, type Payload, type PaymentMethodT } from '@/shared/operations';
 import { todayISO } from '@/shared/stock';
 
-type Row = { id: string; series: string; number: number; total: number; status: string; user: string; occurredAt: string; methods: PaymentMethodT[] };
+type Row = { id: string; series: string; number: number; total: number; status: string; user: string; occurredAt: string; methods: PaymentMethodT[]; document?: string | null };
 type Detail = Row & {
   branchId: string; subtotal: number; discount: number; voidReason: string | null;
   customer: { name: string; docNumber: string; phone: string; email: string } | null;
   items: { id: string; description: string; quantity: number; unitPrice: number; discount: number; total: number; returnedQty: number }[];
   payments: { method: PaymentMethodT; amount: number }[];
+  fiscal: SaleFiscal | null;
   returns: { id: string; total: number; reason: string; refundMethod: PaymentMethodT; occurredAt: string; voucherCode: string | null }[];
 };
 
@@ -40,7 +42,7 @@ export default function Sales() {
         <div className="table-wrap"><table>
           <thead><tr><th>Comprobante</th><th>Fecha</th><th>Vendedor</th><th>Pago</th><th>Estado</th><th className="num">Total</th></tr></thead>
           <tbody>{data.map((r) => (
-            <tr key={r.id}><td><button className="link" onClick={() => setOpen(r.id)}>{receiptNumber(r.series, r.number)}</button></td><td>{when(r.occurredAt)}</td><td>{r.user}</td>
+            <tr key={r.id}><td><button className="link" onClick={() => setOpen(r.id)}>{receiptNumber(r.series, r.number)}</button>{r.document && <small>{r.document}</small>}</td><td>{when(r.occurredAt)}</td><td>{r.user}</td>
               <td>{r.methods.map((m) => PAYMENT_LABELS[m]).join(', ')}</td><td><span className={`tag ${r.status === 'VOIDED' ? 'danger' : 'ok'}`}>{r.status === 'VOIDED' ? 'Anulada' : 'Completada'}</span></td><td className="num">{money(r.total)}</td></tr>
           ))}</tbody>
         </table>{!data.length && <Empty>No hay ventas en estas fechas.</Empty>}</div>
@@ -80,7 +82,7 @@ function SaleModal({ id, onClose, canVoid, canReturn, branchName }: { id: string
       <Notice message={message} />
       {sale && mode === 'view' && view && (
         <>
-          <Receipt settings={view.settings} data={{ ...sale, branch: view.branches.find((b) => b.id === sale.branchId)?.name ?? branchName }} />
+          <Receipt settings={view.settings} logo={view.logo} data={{ ...sale, branch: view.branches.find((b) => b.id === sale.branchId)?.name ?? branchName, branchAddress: view.branches.find((b) => b.id === sale.branchId)?.address }} />
           {sale.voidReason && <p className="msg error no-print">Anulada: {sale.voidReason}</p>}
           {sale.returns.map((r) => <p key={r.id} className="msg info no-print">Devolución {money(r.total)} ({PAYMENT_LABELS[r.refundMethod]}) · {r.reason}{r.voucherCode && ` · Vale ${r.voucherCode}`}</p>)}
           {sale.status === 'COMPLETED' && (

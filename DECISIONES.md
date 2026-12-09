@@ -251,3 +251,27 @@ Fecha de construcción: 2026-11-26. Las fases se ejecutaron seguidas; aquí se r
 - Plazo de baja: https://orientacion.sunat.gob.pe/3529-operatividad. Estructura de resumen y baja: plantillas de Greenter. Crons: documentación de Vercel.
 - La factura, la boleta y la nota de crédito **validan contra el XSD oficial UBL 2.1**. El resumen y la baja usan esquemas propios de SUNAT que **no se validaron**; nada se ha probado contra SUNAT real.
 - Pendiente: series por sucursal (hoy son por emisor), nota de débito, disparo automático al vender, aviso de plazos por vencer, representación impresa con QR, exoneradas/inafectas, moneda extranjera.
+
+## Comprobante impreso, marca en el POS, errores de IA y rubro autopartes (2026-12-08)
+
+### Comprobante
+- La condición tributaria se decide en un solo lugar (`src/shared/receipt.ts`): interno (sin IGV ni QR), electrónico, pendiente, Beta, simulación, anulado o rechazado. La venta devuelve los datos fiscales (sin XML ni secretos) y *Ventas* los vuelve a leer.
+- QR generado en el dispositivo: `RUC|tipo|serie|número|IGV|total|fecha|tipo doc|número doc|`.
+- Cada boleta (y su nota) que va en un Resumen Diario guarda ahora su XML firmado y su hash. Antes de enviarse no hay hash.
+- **Logo:** tabla `BusinessLogo` (migración `20261210000000_business_logo`, RLS, en el respaldo), data URL de hasta 200 000 caracteres, reducido en el navegador; se valida el contenido real y no se admite SVG. Tabla aparte para que sincronizar y vender no dependan de la migración.
+- La referencia visual pedida («segunda imagen») no se recibió: se usó el formato habitual de ticket.
+
+### Errores del escaneo con IA
+- `aiFailure` separa saldo, clave, límite por minuto, modelo, tamaño y servicio caído, con la acción a tomar; el error técnico solo queda en el registro del servidor. Se mantiene la regla de no reintentar ni cambiar de modelo.
+- Si el conteo previo de tokens no está disponible para el modelo (400/404/405/501), se reserva el peor caso (90 000) y se intenta la lectura.
+
+### Rubro autopartes
+- Rubro nuevo `autopartes` (categorías Repuestos, Lubricantes y fluidos, General; ninguna controla vencimiento). El SuperAdmin puede cambiar el rubro de una cuenta (auditado; no toca productos ni categorías existentes).
+- Solo en autopartes: no se ofrecen lote ni vencimiento opcionales donde no hay control, el servidor ignora fechas sueltas (no crean lotes vencidos ni chocan), el producto nuevo preselecciona una categoría sin vencimiento y el reporte de vencidos considera solo productos con control. Los demás rubros no cambian.
+- Cambio para todos: la categoría puede aplicar su ajuste de vencimiento a todos sus productos, y el escaneo indica a la IA que no confunda el vencimiento de pago con la caducidad.
+
+## Factura en el punto de venta (2026-12-09)
+- La emisión de facturas ya existía de extremo a extremo; faltaba evitar que una venta cobrada terminara como comprobante interno por datos corregibles. `invoiceProblem` (compartida) aplica en el POS las mismas reglas del servidor antes de cobrar: RUC con dígito verificador, razón social, líneas con importe y vencimiento futuro al crédito. El servidor sigue validando por su cuenta.
+- La razón social es obligatoria también en el servidor (antes caía en «CLIENTE»). La boleta no cambia.
+- La representación impresa y la reimpresión muestran la forma de pago (contado o cuotas), igual que el XML. *Ventas* muestra el comprobante electrónico de cada venta. Sin cambios de esquema.
+- No se pide dirección del adquirente (el XML de venta interna no la exige y no hay campo en el cliente).

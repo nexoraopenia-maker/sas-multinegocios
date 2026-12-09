@@ -32,7 +32,8 @@ export function resolveBuyer(doc: FiscalDoc, total: number, customer: { name: st
   const name = (customer?.name ?? '').trim();
   if (doc === 'FACTURA') {
     if (!isValidRuc(number)) return { ok: false, reason: 'La factura requiere un RUC válido del cliente (11 dígitos con dígito verificador).' };
-    return { ok: true, buyer: { docType: '6', docNumber: number, name: name || 'CLIENTE' } };
+    if (!name) return { ok: false, reason: 'La factura requiere la razón social del cliente.' };
+    return { ok: true, buyer: { docType: '6', docNumber: number, name } };
   }
   if (!number) {
     if (total >= BOLETA_ID_THRESHOLD) return { ok: false, reason: `Las boletas desde S/ ${BOLETA_ID_THRESHOLD} requieren el DNI o RUC del cliente.` };
@@ -41,6 +42,18 @@ export function resolveBuyer(doc: FiscalDoc, total: number, customer: { name: st
   if (isValidDni(number)) return { ok: true, buyer: { docType: '1', docNumber: number, name: name || 'CLIENTE' } };
   if (isValidRuc(number)) return { ok: true, buyer: { docType: '6', docNumber: number, name: name || 'CLIENTE' } };
   return { ok: false, reason: 'El documento del cliente no es un DNI (8 dígitos) ni un RUC válido.' };
+}
+
+/**
+ * Por qué no se podrá emitir la factura ('' = se puede). El POS lo comprueba ANTES de cobrar, con las mismas reglas
+ * del servidor: así una venta no termina como comprobante interno por un dato que se podía corregir.
+ */
+export function invoiceProblem(input: { customer: { name: string; docNumber: string } | null; lineTotals: number[]; creditDueDate: string | null; today: string }): string {
+  const buyer = resolveBuyer('FACTURA', 0, input.customer);
+  if (!buyer.ok) return buyer.reason;
+  if (input.lineTotals.some((t) => t <= 0)) return 'La factura no admite productos con importe cero: quita el regalo o el descuento total.';
+  if (input.creditDueDate !== null && input.creditDueDate <= input.today) return 'La factura al crédito necesita un vencimiento posterior a hoy.';
+  return '';
 }
 
 /** Los precios incluyen IGV: base imponible = total / 1.18 y IGV = diferencia. */

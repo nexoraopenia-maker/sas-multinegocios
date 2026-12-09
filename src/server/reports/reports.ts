@@ -1,3 +1,4 @@
+import { offersOptionalExpiry } from '@/shared/attributes';
 import { Prisma } from '@/generated/prisma/client';
 import { round2 } from '@/shared/money';
 import { REPORTS, type Report, type ReportColumn, type ReportType } from '@/shared/reports';
@@ -105,7 +106,11 @@ const builders: Record<ReportType, (a: Args) => Promise<{ columns: ReportColumn[
     const rows: Row[] = waste.map((m) => ({ type: 'Merma', date: todayISO(m.occurredAt), branch: branches.get(m.branchId) ?? '', product: names.get(m.variantId)?.name ?? '', quantity: -Number(m.quantity), value: round2(-Number(m.quantity) * Number(m.unitCost)), detail: m.reason }));
     const lots = await a.tx.lot.findMany({ where: { tenantId: a.ctx.tenantId, expiresAt: { lt: new Date(`${todayISO()}T00:00:00Z`) } } });
     const balances = await a.tx.stockBalance.findMany({ where: { tenantId: a.ctx.tenantId, branchId: { in: a.branches }, lotKey: { in: lots.map((l) => l.id) }, quantity: { gt: 0 } } });
+    // En autopartes solo cuentan los productos con control de vencimiento (como en las alertas).
+    const tracked = offersOptionalExpiry(a.ctx.businessType) ? null
+      : new Set((await a.tx.variant.findMany({ where: { tenantId: a.ctx.tenantId, product: { tracksExpiry: true } }, select: { id: true } })).map((x) => x.id));
     for (const b of balances) {
+      if (tracked && !tracked.has(b.variantId)) continue;
       const lot = lots.find((l) => l.id === b.lotKey)!;
       const v = names.get(b.variantId)!;
       rows.push({ type: 'Vencido en stock', date: lot.expiresAt!.toISOString().slice(0, 10), branch: branches.get(b.branchId) ?? '', product: v.name, quantity: Number(b.quantity), value: round2(Number(b.quantity) * v.cost), detail: `Lote ${lot.code}` });

@@ -55,6 +55,13 @@ export async function featuresAction(_: ActionState, f: FormData) {
   });
 }
 
+export async function businessTypeAction(_: ActionState, f: FormData) {
+  return guard(async (actor) => {
+    const { added } = await platform.setBusinessType(actor, text(f, 'tenantId'), { businessType: text(f, 'businessType'), addCategories: f.get('addCategories') === 'on' });
+    return `Rubro actualizado${added ? `; se agregaron ${added} categoría(s)` : ''}.`;
+  });
+}
+
 export async function resetAiAction(_: ActionState, f: FormData) {
   return guard(async (actor) => { await platform.resetAiUsage(actor, text(f, 'tenantId')); return 'Consumo de IA reiniciado'; });
 }

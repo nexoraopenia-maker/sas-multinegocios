@@ -185,4 +185,34 @@ describe('escaneo de comprobantes', () => {
     expect((await spent()).usd).toBeGreaterThan(beforeCut);
     expect(await count()).toBe(drafts);
   });
+
+  it('explica qué hacer ante clave, saldo, límite, modelo o tamaño, sin mostrar el error técnico', async () => {
+    const error = (status: number, code: string, message: string) => new OpenAI.APIError(status, { code, message }, message, new Headers());
+    const cases: [number, string, string, string, RegExp][] = [
+      [401, 'invalid_api_key', 'Incorrect API key provided: sk-abc', 'AI_KEY', /OPENAI_API_KEY/],
+      [429, 'insufficient_quota', 'You exceeded your current quota', 'AI_QUOTA', /no tiene saldo/],
+      [429, 'rate_limit_exceeded', 'Rate limit reached on tokens per min', 'AI_BUSY', /Espera un minuto/],
+      [404, 'model_not_found', 'The model `gpt-4` does not exist', 'AI_MODEL', /OPENAI_MODEL/],
+      [403, '', 'Country not supported', 'AI_KEY', /permiso/],
+      [400, 'context_length_exceeded', 'maximum context length', 'AI_TOO_LARGE', /Divídelo/],
+      [400, 'unsupported_parameter', 'text.format is not supported with this model', 'AI_MODEL', /imágenes, PDF y salida estructurada/],
+    ];
+    for (const [status, code, message, expected, text] of cases) {
+      const failed = await scan(fake(extraction('77'), { fail: error(status, code, message) }).client).catch((e) => e);
+      expect(failed, `${status} ${code}`).toMatchObject({ code: expected });
+      expect(failed.message).toMatch(text);
+      expect(failed.message).toContain('a mano');
+      expect(failed.message).not.toContain(message);
+    }
+  });
+
+  it('si el modelo no admite el conteo previo, reserva el peor caso y lee igual', async () => {
+    const reading = fake(extraction('78'));
+    const client: VisionClient = { ...reading.client, countTokens: async () => { throw new OpenAI.APIError(404, undefined, 'no disponible', new Headers()); } };
+    await expect(scan(client, jpeg())).resolves.toMatchObject({ reused: false });
+    expect(reading.calls).toHaveLength(1);
+    const noKey: VisionClient = { ...reading.client, countTokens: async () => { throw new OpenAI.APIError(401, undefined, 'clave', new Headers()); } };
+    await expect(scan(noKey, jpeg())).rejects.toMatchObject({ code: 'AI_KEY' });
+    expect(reading.calls).toHaveLength(1);
+  });
 });

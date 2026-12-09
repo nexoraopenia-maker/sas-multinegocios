@@ -3,9 +3,12 @@ import { useMemo, useState } from 'react';
 import { api } from '@/client/api';
 import { useStore } from '@/client/store';
 import { Field, Modal, Notice, Page, useAction } from '@/client/ui/kit';
-import { ProductPicker, stockOf, useItems, type Item } from '@/client/ui/products';
+import { brandOf, ProductPicker, stockOf, useItems, type Item } from '@/client/ui/products';
 import { Receipt, type ReceiptData } from '@/client/ui/Receipt';
+import { offersOptionalExpiry } from '@/shared/attributes';
+import type { SaleFiscal } from '@/shared/receipt';
 import { FISCAL_DOCS, fiscalStatus, NO_FISCAL, type FiscalDoc } from '@/shared/fiscal';
+import { invoiceProblem, isValidRuc } from '@/shared/fiscal-docs';
 import { money, round2, saleTotals } from '@/shared/money';
 import { PAYMENT_LABELS, type PaymentMethodT } from '@/shared/operations';
 import { creditAvailable, INSTALLMENT_DAYS, installmentAmount, MAX_INSTALLMENTS, overdueSummary } from '@/shared/credit';
@@ -58,6 +61,22 @@ export default function Pos() {
     return { owed, late, limit: pickedCustomer.creditLimit ?? null, available: creditAvailable(pickedCustomer.creditLimit, owed) };
   })();
   const creditBalance = onCredit ? round2(Math.max(0, totals.total - paid)) : 0;
+  // Factura: se valida antes de cobrar. Boleta y comprobante interno no cambian.
+  const invoice = fiscalDoc === 'FACTURA';
+  const invoiceError = invoice
+    ? invoiceProblem({ customer: pickedCustomer ?? (customer.id ? null : customer), lineTotals: totals.lines, creditDueDate: onCredit ? dueDate : null, today: todayISO() })
+    : '';
+  /** Al teclear el RUC de un cliente ya registrado se selecciona, para no duplicarlo. */
+  const setDocument = (docNumber: string) => {
+    const known = invoice && isValidRuc(docNumber.trim()) ? s.customers.find((c) => c.docNumber.trim() === docNumber.trim()) : undefined;
+    setCustomer({ ...customer, docNumber, id: known?.id ?? '' });
+  };
+  const documentField = (
+    <Field key="doc" label={invoice ? 'RUC *' : 'Documento'}><input inputMode={invoice ? 'numeric' : undefined} maxLength={invoice ? 11 : undefined} value={customer.docNumber} onChange={(e) => { setMessage(null); setDocument(e.target.value); }} /></Field>
+  );
+  const nameField = (
+    <Field key="name" label={invoice ? 'Razón social *' : 'Nombre'}><input value={customer.name} onChange={(e) => { setMessage(null); setCustomer({ ...customer, name: e.target.value }); }} /></Field>
+  );
 
   const add = (item: Item) => {
     setMessage(null);
@@ -108,10 +127,8 @@ export default function Pos() {
       }
     }
     if (missing > 0) throw new Error(onCredit ? 'La entrega a cuenta supera el total.' : `Falta cobrar ${money(missing)}.`);
-    const buyer = (s.customers.find((c) => c.id === customer.id)?.docNumber ?? customer.docNumber).trim();
     if (fiscalDoc && !fiscal.ready) throw new Error(`${fiscal.message} Elige comprobante interno.`);
-    if (fiscalDoc === 'FACTURA' && !/^\d{11}$/.test(buyer)) throw new Error('La factura requiere el RUC del cliente (11 dígitos): ábrelo en «Cliente».');
-    if (fiscalDoc === 'FACTURA' && onCredit && (!dueDate || dueDate <= todayISO())) throw new Error('La factura al crédito necesita un vencimiento posterior a hoy.');
+    if (invoiceError) throw new Error(invoiceError);
     if (change > cashPaid) throw new Error('Solo el efectivo puede exceder el total (vuelto).');
     for (const p of payments.filter((x) => x.method === 'VOUCHER')) {
       if (!online) throw new Error('Los vales solo se pueden usar con conexión.');
@@ -136,14 +153,15 @@ export default function Pos() {
       customer: newCustomer, customerId: chosen?.id ?? null, items, payments: applied, fiscalDoc: fiscalDoc || null,
       credit: onCredit ? { dueDate: dueDate || null, installments } : null,
     });
-    const result = outcome.result as { fiscal?: string; fiscalReason?: string; creditWarning?: string } | undefined;
+    const result = outcome.result as { fiscal?: string; fiscalReason?: string; fiscalDocument?: SaleFiscal | null; creditWarning?: string } | undefined;
     if (result?.creditWarning) setMessage({ kind: 'info', text: `Aviso: ${result.creditWarning}` });
     const fiscalNote = !fiscalDoc ? undefined
       : outcome.state === 'queued' ? 'El comprobante electrónico se validará al sincronizar; si no hay certificado vigente, quedará como comprobante interno.'
-        : result?.fiscal === 'QUEUED' ? `${FISCAL_DOCS[fiscalDoc].label} en cola de emisión. Este comprobante interno no tiene valor tributario.`
+        : result?.fiscal === 'QUEUED' ? `${FISCAL_DOCS[fiscalDoc].label} registrada, pendiente de envío a SUNAT.`
           : `No se emitió el comprobante electrónico: ${result?.fiscalReason ?? 'revisa la configuración'}. Se registró como comprobante interno.`;
+    const branch = s.branches.find((b) => b.id === branchId);
     setReceipt({
-      series: device!.series, number, occurredAt: new Date().toISOString(), user: user.name, branch: s.branches.find((b) => b.id === branchId)?.name ?? '',
+      series: device!.series, number, occurredAt: new Date().toISOString(), user: user.name, branch: branch?.name ?? '', branchAddress: branch?.address, fiscal: result?.fiscalDocument,
       customer: chosen ?? newCustomer, subtotal: totals.subtotal, discount: totals.discount, total: totals.total, payments: applied, change,
       items: items.map((i, k) => ({ ...i, description: byId.get(i.variantId)!.label, total: totals.lines[k] })), pending: outcome.state === 'queued', fiscalNote,
       credit: onCredit ? { balance: creditBalance, dueDate: dueDate || null } : undefined,
@@ -175,12 +193,13 @@ export default function Pos() {
             {cart.map((l, i) => {
               const item = byId.get(l.variantId);
               if (!item) return null;
-              const lots = lotsFor(l.variantId);
+              // En autopartes solo se eligen lotes de productos que controlan vencimiento.
+              const lots = item.product.tracksExpiry || offersOptionalExpiry(user.businessType) ? lotsFor(l.variantId) : [];
               const suggested = lots.length ? allocateFefo(lots.map((x) => ({ lotId: x.id, expiresAt: x.expiresAt, quantity: x.quantity })), n(l.quantity)) : [];
               const stock = stockOf(s, branchId, l.variantId);
               return (
                 <li key={`${l.variantId}-${i}`} className="card">
-                  <div className="row between"><b>{item.label}</b><button className="btn ghost" onClick={() => setCart(cart.filter((_, j) => j !== i))} aria-label={`Quitar ${item.label}`}>✕</button></div>
+                  <div className="row between"><span><b>{item.label}</b><small><span className="tag brand-tag">{brandOf(item)}</span> SKU {item.variant.sku}{can('prices.view') ? ` · ${money(unit(l))} c/u` : ''}</small></span><button className="btn ghost" onClick={() => setCart(cart.filter((_, j) => j !== i))} aria-label={`Quitar ${item.label}`}>✕</button></div>
                   <div className="line-grid">
                     <Field label="Cantidad">
                       <span className="stepper">
@@ -284,17 +303,18 @@ export default function Pos() {
               ) : 'Elige un cliente en «Cliente» para ver su cupo y deuda (un cliente nuevo empieza sin deuda ni cupo).'}
             </div>
           )}
-          <details open={onCredit || undefined}>
-            <summary>{onCredit ? 'Cliente (obligatorio)' : 'Cliente (opcional)'}</summary>
+          <details open={invoice || onCredit || undefined}>
+            <summary>{invoice ? 'Datos de la factura (obligatorio)' : onCredit ? 'Cliente (obligatorio)' : 'Cliente (opcional)'}</summary>
             <Field label="Cliente frecuente"><select value={customer.id} onChange={(e) => setCustomer({ ...customer, id: e.target.value })}><option value="">— Nuevo o sin cliente —</option>{s.customers.map((c) => <option key={c.id} value={c.id}>{c.name} {c.docNumber}</option>)}</select></Field>
             {!customer.id && (
               <div className="grid2">
-                <Field label="Nombre"><input value={customer.name} onChange={(e) => setCustomer({ ...customer, name: e.target.value })} /></Field>
-                <Field label="Documento"><input value={customer.docNumber} onChange={(e) => setCustomer({ ...customer, docNumber: e.target.value })} /></Field>
+                {invoice ? [documentField, nameField] : [nameField, documentField]}
                 <Field label="Celular"><input inputMode="tel" value={customer.phone} onChange={(e) => setCustomer({ ...customer, phone: e.target.value })} /></Field>
                 <Field label="Correo"><input type="email" value={customer.email} onChange={(e) => setCustomer({ ...customer, email: e.target.value })} /></Field>
               </div>
             )}
+            {invoice && pickedCustomer && <p className="muted">Razón social: <b>{pickedCustomer.name}</b> · RUC: <b>{pickedCustomer.docNumber || '—'}</b></p>}
+            {invoiceError && <p className="msg info" role="status">{invoiceError}{pickedCustomer && !isValidRuc(pickedCustomer.docNumber.trim()) ? ' Elige «Nuevo o sin cliente» e ingresa sus datos.' : ''}</p>}
           </details>
           <Notice message={message} />
           <button className="btn primary big" disabled={busy || missing > 0} onClick={confirmSale}>{busy ? 'Registrando…' : 'Confirmar venta'}</button>
@@ -303,7 +323,7 @@ export default function Pos() {
       {receipt && (
         <Modal title="Venta registrada" onClose={() => setReceipt(null)}>
           {receipt.pending && <p className="msg info no-print">Guardada en este dispositivo. Se enviará cuando haya conexión.</p>}
-          <Receipt data={receipt} settings={s.settings} />
+          <Receipt data={receipt} settings={s.settings} logo={s.logo} />
           <button className="btn primary big no-print" onClick={() => setReceipt(null)}>Nueva venta</button>
         </Modal>
       )}

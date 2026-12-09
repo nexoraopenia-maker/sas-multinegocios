@@ -27,6 +27,10 @@ export function useItems() {
   return { items, byId };
 }
 
+/** Marca visible (distingue artículos iguales) y datos propios del producto, p. ej. el vehículo compatible. */
+export const brandOf = (item: Item) => item.product.brand.trim() || 'Sin marca';
+export const detailOf = (item: Item) => Object.values(item.product.attributes ?? {}).join(' · ');
+
 export const stockOf = (view: Snapshot, branchId: string, variantId: string) =>
   round3(view.balances.filter((b) => b.branchId === branchId && b.variantId === variantId).reduce((s, b) => s + b.quantity, 0));
 
@@ -57,7 +61,7 @@ export function ProductPicker({ onPick, onlyActive = true, autoFocus = false }: 
   const byCode = (raw: string): ScanFeedback => {
     const code = cleanScan(raw);
     const match = matchItem(pool, code);
-    if (match.kind === 'barcode' || match.kind === 'sku') { pick(match.item); return { ok: true, text: `✓ ${match.item.label}` }; }
+    if (match.kind === 'barcode' || match.kind === 'sku') { pick(match.item); return { ok: true, text: `✓ ${match.item.label} · ${brandOf(match.item)}` }; }
     if (match.kind === 'ambiguous') {
       setQuery(code); setMissing('');
       return { ok: false, text: `Hay ${match.items.length} productos con ${code}: elígelo en la búsqueda.` };
@@ -94,7 +98,11 @@ export function ProductPicker({ onPick, onlyActive = true, autoFocus = false }: 
           {results.map((i) => (
             <li key={i.variant.id}>
               <button type="button" onClick={() => pick(i)}>
-                <span><b>{i.label}</b><small>{i.variant.sku}</small></span>
+                <span>
+                  <b>{i.label}</b>
+                  <small><span className="tag brand-tag">{brandOf(i)}</span> SKU {i.variant.sku}</small>
+                  {detailOf(i) && <small>{detailOf(i)}</small>}
+                </span>
                 <span className="end">{can('prices.view') && <b>S/ {i.variant.price.toFixed(2)}</b>}<small>Stock: {stockOf(view, branchId, i.variant.id)}</small></span>
               </button>
             </li>

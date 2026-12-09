@@ -1,11 +1,12 @@
 import { notFound } from 'next/navigation';
 import { accountDetail } from '@/server/platform';
+import { BUSINESS_TYPES } from '@/shared/attributes';
 import { FEATURE_LABELS } from '@/shared/features';
 import { MODULE_DEFS, MODULE_KEYS } from '@/shared/modules';
 import { ROLE_LABELS } from '@/shared/permissions';
 import { ActionForm } from '../../ActionForm';
 import { SupportForm } from '../../SupportForm';
-import { backupAction, deleteAction, featuresAction, passwordAction, resetAiAction, statusAction } from '../../actions';
+import { backupAction, businessTypeAction, deleteAction, featuresAction, passwordAction, resetAiAction, statusAction } from '../../actions';
 import { requireSuper } from '../../session';
 import { STATUS } from '../../status';
 
@@ -43,6 +44,17 @@ export default async function Account({ params }: { params: Promise<{ id: string
             </div>
           </ActionForm>
         </section>
+        {!deleted && (
+          <section className="card stack">
+            <h2>Rubro</h2>
+            <p className="muted">Ajusta cómo se comporta la aplicación (p. ej. en autopartes no se piden vencimientos opcionales). No cambia productos ni categorías existentes.</p>
+            <ActionForm action={businessTypeAction} submit="Guardar rubro" tone="">
+              {hidden}
+              <label className="field"><span>Rubro de la cuenta</span><select name="businessType" defaultValue={a.businessType}>{Object.entries(BUSINESS_TYPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+              <label className="check"><input type="checkbox" name="addCategories" defaultChecked /> Agregar las categorías iniciales del rubro que falten</label>
+            </ActionForm>
+          </section>
+        )}
         <section className="card stack">
           <h2>Consumo de IA</h2>
           <p>Acumulado desde el último reinicio: <b>US$ {a.aiUsd.toFixed(6)}</b> · <b>{a.aiTokens}</b> tokens</p>

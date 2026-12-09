@@ -1,14 +1,14 @@
 'use client';
 /** Escaneo de comprobantes: sube el archivo, edita el borrador y confirma el ingreso. */
 import { useEffect, useRef, useState } from 'react';
-import { validateAttributes } from '@/shared/attributes';
+import { offersOptionalExpiry, validateAttributes } from '@/shared/attributes';
 import { money, round2 } from '@/shared/money';
 import { matchLine, MAX_SCAN_BYTES, purchaseDocument, SCAN_MIME, type PurchaseRef, type ScanResult } from '@/shared/purchase';
 import { DOC_TYPES } from '@/shared/sunat-qr';
 import { api } from '../api';
 import { useStore } from '../store';
 import { Field, Notice, useAction, when } from './kit';
-import { ProductPicker, useItems, type Item } from './products';
+import { brandOf, ProductPicker, useItems, type Item } from './products';
 
 interface NewProduct { name: string; categoryId: string; price: string; sku: string; barcode: string; tracksExpiry: boolean; attributes: Record<string, string> }
 interface Line {
@@ -32,7 +32,8 @@ async function prepare(file: File): Promise<File> {
 }
 
 export function PurchaseScan({ onConfirmed }: { onConfirmed: (lines: { variantId: string; quantity: number }[]) => void }) {
-  const { view, branchId, online, can, sync, submitOnline } = useStore();
+  const { view, branchId, online, can, sync, submitOnline, user } = useStore();
+  const optionalDates = offersOptionalExpiry(user.businessType);
   const { items, byId } = useItems();
   const s = view!;
   const [scan, setScan] = useState<ScanResult | null>(null);
@@ -67,7 +68,7 @@ export function PurchaseScan({ onConfirmed }: { onConfirmed: (lines: { variantId
         product: {
           // La categoría la elige la persona: una por defecto clasificaría mal el producto.
           name: l.description, categoryId: '', price: '', sku: '', barcode: /^\d{8,14}$/.test(l.code) ? l.code : '',
-          tracksExpiry: !!l.expiresAt, attributes: {},
+          tracksExpiry: optionalDates && !!l.expiresAt, attributes: {},
         },
       };
     }));
@@ -214,16 +215,16 @@ export function PurchaseScan({ onConfirmed }: { onConfirmed: (lines: { variantId
                   <button type="button" className="btn" aria-pressed={l.mode === 'skip'} onClick={() => patch(l.key, { mode: 'skip' })}>Omitir</button>
                 </div>
                 {l.mode === 'existing' && (item
-                  ? <div className="row between"><span><b>{item.label}</b> <span className={`tag ${l.by === 'name' ? 'warn' : 'ok'}`}>{l.by === 'code' ? 'Coincide el código' : l.by === 'name' ? 'Sugerido: revisa' : 'Elegido'}</span><small>{item.variant.sku}</small></span><button type="button" className="btn" onClick={() => patch(l.key, { variantId: '', by: null })}>Cambiar</button></div>
+                  ? <div className="row between"><span><b>{item.label}</b> <span className={`tag ${l.by === 'name' ? 'warn' : 'ok'}`}>{l.by === 'code' ? 'Coincide el código' : l.by === 'name' ? 'Sugerido: revisa' : 'Elegido'}</span><small>{brandOf(item)} · {item.variant.sku}</small></span><button type="button" className="btn" onClick={() => patch(l.key, { variantId: '', by: null })}>Cambiar</button></div>
                   : <>
-                    {l.candidates.length > 0 && <div className="row">{l.candidates.map((id) => { const c = byId.get(id); return c ? <button key={id} type="button" className="btn" onClick={() => choose(l.key, c)}>{c.label}</button> : null; })}</div>}
+                    {l.candidates.length > 0 && <div className="row">{l.candidates.map((id) => { const c = byId.get(id); return c ? <button key={id} type="button" className="btn" onClick={() => choose(l.key, c)}>{c.label} · {brandOf(c)}</button> : null; })}</div>}
                     {!l.candidates.length && <p className="muted">Sin coincidencias. Búscalo{canCreate ? ' o créalo' : ''}.</p>}
                     <ProductPicker onPick={(it) => choose(l.key, it)} />
                   </>)}
                 {l.mode === 'new' && (
                   <div className="grid3">
                     <Field label="Nombre *"><input value={l.product.name} onChange={(e) => setProduct({ name: e.target.value })} /></Field>
-                    <Field label="Categoría *"><select value={l.product.categoryId} onChange={(e) => setProduct({ categoryId: e.target.value, attributes: {}, tracksExpiry: !!l.expiresAt || !!s.categories.find((c) => c.id === e.target.value)?.tracksExpiry })}><option value="">— Elige —</option>{s.categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
+                    <Field label="Categoría *"><select value={l.product.categoryId} onChange={(e) => setProduct({ categoryId: e.target.value, attributes: {}, tracksExpiry: (optionalDates && !!l.expiresAt) || !!s.categories.find((c) => c.id === e.target.value)?.tracksExpiry })}><option value="">— Elige —</option>{s.categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
                     <Field label="Precio de venta *"><input inputMode="decimal" value={l.product.price} onChange={(e) => setProduct({ price: e.target.value })} /></Field>
                     <Field label="SKU" hint="Vacío: se genera"><input value={l.product.sku} onChange={(e) => setProduct({ sku: e.target.value })} /></Field>
                     <Field label="Código de barras" hint="Vacío: se genera"><input value={l.product.barcode} onChange={(e) => setProduct({ barcode: e.target.value })} /></Field>
@@ -241,8 +242,8 @@ export function PurchaseScan({ onConfirmed }: { onConfirmed: (lines: { variantId
                   <div className="line-grid">
                     <Field label="Cantidad"><input inputMode="decimal" value={l.quantity} onChange={(e) => patch(l.key, { quantity: e.target.value })} /></Field>
                     <Field label="Costo unitario"><input inputMode="decimal" value={l.unitCost} onChange={(e) => patch(l.key, { unitCost: e.target.value })} /></Field>
-                    {(expiry || l.expiresAt || l.lotCode) && <>
-                      <Field label={expiry ? 'Vence *' : 'Vence'}><input type="date" value={l.expiresAt} onChange={(e) => patch(l.key, { expiresAt: e.target.value })} /></Field>
+                    {(expiry || (optionalDates && l.expiresAt) || l.lotCode) && <>
+                      {(expiry || optionalDates) && <Field label={expiry ? 'Vence *' : 'Vence'}><input type="date" value={l.expiresAt} onChange={(e) => patch(l.key, { expiresAt: e.target.value })} /></Field>}
                       <Field label="Lote"><input value={l.lotCode} placeholder="Opcional" onChange={(e) => patch(l.key, { lotCode: e.target.value })} /></Field>
                     </>}
                   </div>

@@ -1,4 +1,5 @@
 'use client';
+import { defaultCategory } from '@/shared/attributes';
 import { useState } from 'react';
 import { api } from '@/client/api';
 import { useStore } from '@/client/store';
@@ -36,8 +37,8 @@ function ProductForm({ id, view }: { id: string | null; view: Snapshot }) {
   const { branchId, can, online, sync, user } = useStore();
   const existing = view.products.find((p) => p.id === id);
   const [form, setForm] = useState(() => ({
-    categoryId: existing?.categoryId ?? view.categories[0]?.id ?? '', name: existing?.name ?? '', brand: existing?.brand ?? '', description: existing?.description ?? '',
-    tracksExpiry: existing?.tracksExpiry ?? view.categories[0]?.tracksExpiry ?? false, active: existing?.active ?? true, attributes: text(existing?.attributes ?? {}),
+    categoryId: existing?.categoryId ?? defaultCategory(view.categories, user.businessType)?.id ?? '', name: existing?.name ?? '', brand: existing?.brand ?? '', description: existing?.description ?? '',
+    tracksExpiry: existing?.tracksExpiry ?? defaultCategory(view.categories, user.businessType)?.tracksExpiry ?? false, active: existing?.active ?? true, attributes: text(existing?.attributes ?? {}),
   }));
   const [variants, setVariants] = useState<VariantForm[]>(() => existing
     ? view.variants.filter((v) => v.productId === id).map((v) => ({ ...empty(), id: v.id, sku: v.sku, barcode: v.barcode, attributes: text(v.attributes), price: String(v.price), wholesalePrice: v.wholesalePrice == null ? '' : String(v.wholesalePrice), wholesaleMinQty: v.wholesaleMinQty == null ? '' : String(v.wholesaleMinQty), cost: v.cost === null ? '' : String(v.cost), minStock: String(v.minStock), active: v.active }))

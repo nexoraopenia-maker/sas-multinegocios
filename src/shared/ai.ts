@@ -10,7 +10,7 @@ export function stockAgentModel(env: Env): string {
   return model && isClaude(model) ? model : DEFAULT_AI_MODEL;
 }
 
-/** El escaneo de comprobantes usa OpenAI: OPENAI_MODEL o, si no, AI_MODEL cuando no es de Claude. */
+/** El escaneo de comprobantes usa OpenAI (modelo con imágenes, PDF y salida estructurada): OPENAI_MODEL o, si no, AI_MODEL cuando no es de Claude. */
 export function scanModel(env: Env): string | null {
   const own = env.OPENAI_MODEL?.trim();
   if (own) return own;

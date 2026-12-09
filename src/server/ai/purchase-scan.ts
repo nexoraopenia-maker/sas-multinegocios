@@ -25,6 +25,33 @@ const MAX_INPUT = 90_000;
 export const SCAN_RETRY_MESSAGE = 'No se pudo leer el comprobante. Inténtalo de nuevo en unos segundos.';
 export const SCAN_UNREADABLE_MESSAGE = 'No se pudieron extraer los datos. Prueba con una imagen más nítida o ingresa los productos a mano.';
 
+const MANUAL = 'Mientras tanto puedes registrar el ingreso a mano.';
+
+/**
+ * Traduce un fallo de OpenAI a un mensaje que dice qué hacer, sin exponer el error técnico (queda en el registro del
+ * servidor). No se reintenta ni se cambia de modelo: cada llamada tiene una sola reserva del límite.
+ */
+export function aiFailure(e: InstanceType<typeof OpenAI.APIError>, model: string): AppError {
+  const status = typeof e.status === 'number' ? e.status : 0;
+  const reason = `${e.code ?? ''} ${e.type ?? ''} ${e.message}`.toLowerCase();
+  const fail = (message: string, code: string, http = 502) => new AppError(`${message} ${MANUAL}`, http, code);
+  if (/insufficient_quota|exceeded your current quota|billing/.test(reason)) {
+    return fail('La cuenta de OpenAI no tiene saldo o superó su cuota. El proveedor del sistema debe recargar saldo o revisar la facturación en OpenAI.', 'AI_QUOTA', 503);
+  }
+  if (status === 401) return fail('La clave de OpenAI no es válida o fue revocada. El proveedor del sistema debe actualizar OPENAI_API_KEY.', 'AI_KEY', 503);
+  if (/model_not_found|does not exist|do(es)? not have access/.test(reason) || status === 404) {
+    return fail(`El modelo «${model}» no existe o la cuenta de OpenAI no tiene acceso a él. El proveedor del sistema debe cambiar OPENAI_MODEL.`, 'AI_MODEL', 503);
+  }
+  if (status === 403) return fail('La clave de OpenAI no tiene permiso para esta operación o región. El proveedor del sistema debe revisar el proyecto de la clave.', 'AI_KEY', 503);
+  if (status === 429) return fail('OpenAI está limitando las solicitudes (demasiadas seguidas o demasiados tokens por minuto). Espera un minuto y vuelve a intentarlo.', 'AI_BUSY', 429);
+  if (/context_length|maximum context|too many tokens|string too long/.test(reason)) return fail('El documento es demasiado extenso para el modelo. Divídelo en partes o envía una foto por página.', 'AI_TOO_LARGE', 400);
+  if (status === 400) {
+    return fail(`OpenAI no aceptó la solicitud con el modelo «${model}». Prueba con otra foto; si se repite, el proveedor del sistema debe configurar en OPENAI_MODEL un modelo que admita imágenes, PDF y salida estructurada.`, 'AI_MODEL');
+  }
+  // Sin respuesta (red o tiempo agotado) o error del servicio.
+  return new AppError(`${SCAN_RETRY_MESSAGE} Si sigue igual, el servicio de IA puede estar caído. ${MANUAL}`, 502, 'AI_UNAVAILABLE');
+}
+
 type CountParams = OpenAI.Responses.InputTokenCountParams;
 type CreateParams = OpenAI.Responses.ResponseCreateParamsNonStreaming;
 /** Subconjunto del SDK que se usa; las pruebas inyectan un doble. */
@@ -34,7 +61,7 @@ export interface VisionClient {
 }
 
 function openAiClient(): VisionClient {
-  if (!process.env.OPENAI_API_KEY) throw new AppError('El escaneo con IA no está configurado en el servidor', 503, 'NOT_CONFIGURED');
+  if (!process.env.OPENAI_API_KEY) throw new AppError(`El escaneo con IA no está configurado: falta OPENAI_API_KEY en el servidor. ${MANUAL}`, 503, 'NOT_CONFIGURED');
   // Sin reintentos: cada llamada facturable corresponde a una sola reserva del límite.
   const client = new OpenAI({ maxRetries: 0, timeout: 50_000 });
   return {
@@ -48,7 +75,7 @@ const INSTRUCTIONS = `Extraes datos de comprobantes de compra peruanos (facturas
 - No inventes datos. Si algo no se lee o no aparece, usa cadena vacía o null.
 - supplierRuc, supplierName: del EMISOR (proveedor), nunca del cliente.
 - series y number: del comprobante (ejemplo F001 y 123). Fechas en formato AAAA-MM-DD. currency en código ISO (PEN, USD).
-- lines: una por producto, en orden. quantity es la cantidad; unitCost el precio unitario pagado (con IGV si el documento permite calcularlo); lineTotal el importe de la línea. code es el código del producto impreso, si lo hay. lotCode y expiresAt solo si aparecen.
+- lines: una por producto, en orden. quantity es la cantidad; unitCost el precio unitario pagado (con IGV si el documento permite calcularlo); lineTotal el importe de la línea. code es el código del producto impreso, si lo hay. lotCode y expiresAt solo si aparecen junto al producto; expiresAt es la caducidad del producto, nunca la fecha de vencimiento o de pago del comprobante.
 - No incluyas como líneas subtotales, impuestos, descuentos globales ni fletes.
 - isPurchaseDocument = false si el archivo no es un comprobante o lista de compra de mercadería.`;
 
@@ -103,20 +130,22 @@ export async function scanPurchase(ctx: Ctx, input: { branchId: string; data: Bu
   if (previous) return result(previous, true);
 
   const model = scanModel(process.env);
-  if (!model) throw new AppError('Falta el modelo de OpenAI: define OPENAI_MODEL o AI_MODEL en el servidor', 503, 'NOT_CONFIGURED');
+  if (!model) throw new AppError(`Falta el modelo de OpenAI: define OPENAI_MODEL o AI_MODEL en el servidor. ${MANUAL}`, 503, 'NOT_CONFIGURED');
   const row = await withTenant(ctx.tenantId, (tx) => tx.aiModelPrice.findUnique({ where: { model } }));
-  if (!row) throw new AppError(`El modelo ${model} no tiene precio configurado (SuperAdmin > Modelos de IA)`, 503, 'NOT_CONFIGURED');
+  if (!row) throw new AppError(`El modelo ${model} no tiene precio configurado (SuperAdmin > Modelos de IA). ${MANUAL}`, 503, 'NOT_CONFIGURED');
   const price = { inputPerMTok: Number(row.inputPerMTok), outputPerMTok: Number(row.outputPerMTok) };
   const client = injected ?? openAiClient();
   const params = request(model, mime, input.data, fileName);
   const question = `Escaneo de comprobante: ${fileName}`;
 
-  const unavailable = () => new AppError(SCAN_RETRY_MESSAGE, 502, 'AI_UNAVAILABLE');
   const counted = await client.countTokens(params).catch((e) => {
-    if (e instanceof OpenAI.APIError) { console.error('OpenAI (conteo):', e.status, e.message); throw unavailable(); }
-    throw e;
+    if (!(e instanceof OpenAI.APIError)) throw e;
+    console.error('OpenAI (conteo):', e.status, e.code, e.message);
+    // El conteo no está disponible para todos los modelos: se reserva el peor caso y la lectura dirá si hay otro problema.
+    if ([400, 404, 405, 501].includes(e.status ?? 0)) return null;
+    throw aiFailure(e, model);
   });
-  const estimate = Math.ceil(counted.input_tokens * 1.05) + 200;
+  const estimate = counted ? Math.ceil(counted.input_tokens * 1.05) + 200 : MAX_INPUT;
   if (estimate > MAX_INPUT) throw new AppError('El documento es demasiado extenso. Divídelo en partes.', 400, 'AI_TOO_LARGE');
   const slot = await reserve({ tenantId: ctx.tenantId, userId: ctx.userId, model, question, price, inputTokens: estimate, maxOutput: MAX_OUTPUT, minOutput: MIN_OUTPUT });
   if (!slot) {
@@ -131,9 +160,9 @@ export async function scanPurchase(ctx: Ctx, input: { branchId: string; data: Bu
   } catch (e) {
     // Un error de la API no consume; ante un corte de red se conserva la reserva.
     if (e instanceof OpenAI.APIError) {
-      console.error('OpenAI:', e.status, e.message);
+      console.error('OpenAI:', e.status, e.code, e.message);
       if (typeof e.status === 'number') await settle(ctx.tenantId, slot.id, { model, inputTokens: 0, outputTokens: 0, costUsd: 0, status: 'ERROR' });
-      throw unavailable();
+      throw aiFailure(e, model);
     }
     throw e;
   }

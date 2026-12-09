@@ -1,3 +1,4 @@
+import { offersOptionalExpiry } from '@/shared/attributes';
 import { round2, round3 } from '@/shared/money';
 import { audit } from '../audit';
 import { needBranch } from '../context';
@@ -35,16 +36,18 @@ export const stockIn: Handler<'stock.in'> = async (tx, ctx, p, meta) => {
     let lotId: string | null = null;
     const tracks = v.product.tracksExpiry;
     if (tracks && !item.expiresAt && !item.lotCode) throw new AppError(`${v.product.name} controla vencimiento: indica la fecha`);
-    if (item.expiresAt || item.lotCode) {
-      const code = item.lotCode || `V-${item.expiresAt}`;
+    // En autopartes, una fecha en un producto sin control de vencimiento se ignora: no crea lotes vencidos ni choca con otros.
+    const expiresAt = tracks || offersOptionalExpiry(ctx.businessType) ? item.expiresAt : null;
+    if (expiresAt || item.lotCode) {
+      const code = item.lotCode || `V-${expiresAt}`;
       const existing = await tx.lot.findFirst({ where: { tenantId: ctx.tenantId, variantId: v.id, code } });
       if (existing) {
         const current = existing.expiresAt?.toISOString().slice(0, 10) ?? null;
-        if (item.expiresAt && current && current !== item.expiresAt) throw new AppError(`El lote ${code} ya existe con vencimiento ${current}`);
+        if (expiresAt && current && current !== expiresAt) throw new AppError(`El lote ${code} ya existe con vencimiento ${current}`);
         lotId = existing.id;
       } else {
-        if (tracks && !item.expiresAt) throw new AppError(`El lote ${code} es nuevo: indica su fecha de vencimiento`);
-        lotId = (await tx.lot.create({ data: { tenantId: ctx.tenantId, variantId: v.id, code, expiresAt: item.expiresAt ? new Date(`${item.expiresAt}T00:00:00Z`) : null } })).id;
+        if (tracks && !expiresAt) throw new AppError(`El lote ${code} es nuevo: indica su fecha de vencimiento`);
+        lotId = (await tx.lot.create({ data: { tenantId: ctx.tenantId, variantId: v.id, code, expiresAt: expiresAt ? new Date(`${expiresAt}T00:00:00Z`) : null } })).id;
       }
     }
     if (item.unitCost != null) {

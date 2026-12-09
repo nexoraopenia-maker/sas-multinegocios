@@ -42,7 +42,45 @@ export default function Config() {
 function Business() {
   const { data, error } = useLoad(() => api<SettingsDto>('settings'), []);
   if (error) return <p className="msg info">{error}</p>;
-  return data ? <BusinessForm initial={data} /> : null;
+  return data ? <div className="stack"><LogoCard /><BusinessForm initial={data} /></div> : null;
+}
+
+/** Reduce la imagen elegida para que pese poco: el logo viaja a cada dispositivo para imprimir sin conexión. */
+async function logoDataUrl(file: File): Promise<string> {
+  if (!/^image\/(png|jpeg|webp)$/.test(file.type)) throw new Error('El logo debe ser una imagen PNG, JPG o WEBP.');
+  const image = await createImageBitmap(file);
+  const scale = Math.min(1, 400 / image.width, 200 / image.height);
+  const canvas = Object.assign(document.createElement('canvas'), { width: Math.max(1, Math.round(image.width * scale)), height: Math.max(1, Math.round(image.height * scale)) });
+  canvas.getContext('2d')!.drawImage(image, 0, 0, canvas.width, canvas.height);
+  const png = canvas.toDataURL('image/png');
+  return png.length <= 180_000 ? png : canvas.toDataURL('image/webp', 0.8);
+}
+
+function LogoCard() {
+  const { view, sync, can } = useStore();
+  const { busy, message, run } = useAction();
+  const logo = view?.logo ?? '';
+  const save = (value: string) => api('settings/logo', { body: { logo: value } }).then(sync);
+  return (
+    <div className="card stack">
+      <h2>Logo del comprobante</h2>
+      {/* eslint-disable-next-line @next/next/no-img-element -- data URL propia */}
+      {logo ? <img src={logo} alt="Logo actual" style={{ maxWidth: 220, maxHeight: 110, objectFit: 'contain', background: '#fff', padding: 6 }} /> : <p className="muted">Sin logo: el comprobante muestra solo el nombre del negocio.</p>}
+      {can('settings.manage') && (
+        <div className="row">
+          <label className="btn">{logo ? 'Cambiar logo' : 'Subir logo'}
+            <input type="file" hidden accept="image/png,image/jpeg,image/webp" disabled={busy} onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              if (file) void run(async () => { await save(await logoDataUrl(file)); return 'Logo guardado'; });
+            }} />
+          </label>
+          {logo && <button type="button" className="btn ghost" disabled={busy} onClick={() => run(async () => { await save(''); return 'Logo quitado'; })}>Quitar</button>}
+        </div>
+      )}
+      <Notice message={message} />
+    </div>
+  );
 }
 
 function BusinessForm({ initial }: { initial: SettingsDto }) {

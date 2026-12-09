@@ -118,7 +118,7 @@ export async function authenticate(token: string | undefined): Promise<AuthInfo>
     const support = { actorId: user.id, actorEmail: user.email, startedAt: session.supportStartedAt!.toISOString(), expiresAt: session.supportExpiresAt!.toISOString() };
     const ctx: Ctx = {
       tenantId: supportTenant.id, userId: user.id, name: `${user.name} (soporte)`, email: user.email, role: 'SUPERADMIN',
-      permissions: new Set(SUPPORT_PERMISSIONS), branchIds: features.multiBranch ? branchIds : branchIds.slice(0, 1), features, support,
+      permissions: new Set(SUPPORT_PERMISSIONS), branchIds: features.multiBranch ? branchIds : branchIds.slice(0, 1), features, support, businessType: supportTenant.businessType,
     };
     return { ...common, ctx, tenantName: supportTenant.name, support };
   }
@@ -133,7 +133,7 @@ export async function authenticate(token: string | undefined): Promise<AuthInfo>
     tenantId: tenant.id, userId: user.id, name: user.name, email: user.email, role: user.role as Role,
     permissions: new Set(permissionsFor(user.role as Role, user.extraPermissions)),
     // Sin multisucursal solo opera la primera sede.
-    branchIds: features.multiBranch ? branchIds : branchIds.slice(0, 1), features,
+    branchIds: features.multiBranch ? branchIds : branchIds.slice(0, 1), features, businessType: tenant.businessType,
   };
   return { ...common, ctx, tenantName: tenant.name };
 }
@@ -142,7 +142,7 @@ export function toSessionUser(a: AuthInfo): SessionUser {
   const c = a.ctx!;
   return {
     id: a.userId, name: a.name, email: a.email, role: a.role, tenantId: c.tenantId, tenantName: a.tenantName,
-    permissions: [...c.permissions], branchIds: c.branchIds, features: c.features,
+    permissions: [...c.permissions], branchIds: c.branchIds, features: c.features, businessType: c.businessType,
     mustChangePassword: a.mustChangePassword, sessionExpiresAt: a.sessionExpiresAt.toISOString(),
     ...(a.support ? { support: { actorEmail: a.support.actorEmail, startedAt: a.support.startedAt, expiresAt: a.support.expiresAt } } : {}),
   };

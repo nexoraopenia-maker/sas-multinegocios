@@ -119,3 +119,17 @@ Un equipo sin conexión se entera de una suspensión la próxima vez que se cone
 - **Corregir el importe sin devolución** (p. ej. un descuento posterior): botón *Nota de crédito* del comprobante. No mueve stock ni caja.
 - **Error en los datos del cliente:** anula la venta y vuelve a registrarla con los datos correctos.
 - Nada se borra: el comprobante original, sus notas, resúmenes, XML y constancias quedan guardados.
+
+## Comprobante impreso, logo, búsqueda y rubro
+- **Logo:** *Configuración → Negocio → Logo del comprobante* (PNG, JPG o WEBP; se reduce solo). Sin logo se imprime el nombre del negocio.
+- **Comprobante:** si es boleta o factura electrónica muestra su número fiscal, RUC, IGV, QR y la leyenda de representación impresa; el valor resumen (hash) aparece al reimprimirlo después del envío. Si dice «COMPROBANTE INTERNO», «SIMULACIÓN» o «BETA», no tiene valor tributario. Una venta hecha sin conexión se imprime como interna; la electrónica se reimprime desde *Ventas* tras sincronizar.
+- **Búsqueda al vender:** cada resultado muestra nombre, marca, precio, SKU, stock y datos del producto (p. ej. vehículo compatible).
+- **Autopartes:** no se piden ni se guardan vencimientos salvo en productos con «Controla fecha de vencimiento». Si algunos quedaron marcados por error: *Categorías → Editar → Aplicar este ajuste de vencimiento a todos sus productos*.
+- **Escaneo con IA:** si falla, el mensaje dice la causa (saldo, clave, modelo, límite) y siempre puedes registrar el ingreso a mano.
+
+## Factura electrónica al vender
+1. En *Cobrar*, elige **Factura electrónica** (requiere SUNAT habilitado, configurado y certificado vigente).
+2. Se abren los *Datos de la factura*: **RUC** y **razón social**. Si el RUC ya es de un cliente registrado, se selecciona solo. Un RUC mal escrito, un producto en S/ 0 o un crédito sin vencimiento futuro se avisan antes de cobrar.
+3. La factura queda numerada (serie F001 o la que configures) y pendiente de envío: se envía desde *Comprobantes SUNAT* o con el envío automático. *Ventas* muestra su número y permite reimprimirla (tras el envío incluye el valor resumen).
+- Sin conexión se imprime como comprobante interno; la factura se genera al sincronizar y se reimprime desde *Ventas*.
+- No se puede convertir en factura una venta ya registrada: anúlala y vuelve a venderla.

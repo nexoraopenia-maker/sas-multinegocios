@@ -134,6 +134,8 @@ export const routes: Route[] = [
   // ── Administración del negocio ──
   { method: 'GET', path: 'settings', handler: async ({ ctx }) => admin.getSettings(ctx) },
   { method: 'POST', path: 'settings', handler: async ({ req, ctx }) => admin.saveSettings(ctx, await body(req, admin.settingsInput)) },
+  { method: 'GET', path: 'settings/logo', handler: async ({ ctx }) => ({ logo: await admin.readLogo(ctx) }) },
+  { method: 'POST', path: 'settings/logo', handler: async ({ req, ctx }) => admin.saveLogo(ctx, await body(req, admin.logoInput)) },
   { method: 'GET', path: 'branches', handler: async ({ ctx }) => admin.listBranches(ctx) },
   { method: 'POST', path: 'branches', handler: async ({ req, ctx }) => admin.saveBranch(ctx, await body(req, admin.branchInput)) },
   { method: 'GET', path: 'users', handler: async ({ ctx }) => admin.listUsers(ctx) },

@@ -29,17 +29,19 @@ export default function Categories() {
 function Editor({ category, onClose, onSaved }: { category: CategoryDto | null; onClose: () => void; onSaved: () => Promise<void> }) {
   const [name, setName] = useState(category?.name ?? '');
   const [expiry, setExpiry] = useState(category?.tracksExpiry ?? false);
+  const [applyExpiry, setApplyExpiry] = useState(false);
   const [attrs, setAttrs] = useState<Attr[]>(category?.attributes.map((a) => ({ ...a, options: a.options.join(', ') })) ?? []);
   const { busy, message, run } = useAction();
   const patch = (i: number, p: Partial<Attr>) => setAttrs(attrs.map((a, j) => (j === i ? { ...a, ...p } : a)));
   return (
     <Modal title={category ? 'Editar categoría' : 'Nueva categoría'} onClose={onClose}>
       <form className="stack" onSubmit={(e) => { e.preventDefault(); void run(async () => {
-        await api('catalog/categories', { body: { id: category?.id, name, tracksExpiry: expiry, attributes: attrs.map((a) => ({ ...a, key: a.key || slug(a.label), options: a.options.split(',').map((o) => o.trim()).filter(Boolean) })) } });
+        await api('catalog/categories', { body: { id: category?.id, name, tracksExpiry: expiry, applyExpiry, attributes: attrs.map((a) => ({ ...a, key: a.key || slug(a.label), options: a.options.split(',').map((o) => o.trim()).filter(Boolean) })) } });
         await onSaved();
       }); }}>
         <Field label="Nombre"><input required value={name} onChange={(e) => setName(e.target.value)} /></Field>
         <label className="check"><input type="checkbox" checked={expiry} onChange={(e) => setExpiry(e.target.checked)} /> Sus productos controlan vencimiento</label>
+        {category && <label className="check"><input type="checkbox" checked={applyExpiry} onChange={(e) => setApplyExpiry(e.target.checked)} /> Aplicar este ajuste de vencimiento a todos sus productos</label>}
         <h3>Atributos</h3>
         {attrs.map((a, i) => (
           <div key={i} className="card stack">

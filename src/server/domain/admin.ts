@@ -1,3 +1,4 @@
+import { sniffMime } from '@/shared/purchase';
 import { z } from 'zod';
 import { BUSINESS_ROLES, GRANTABLE } from '@/shared/permissions';
 import { audit } from '../audit';
@@ -35,6 +36,27 @@ export async function saveSettings(ctx: Ctx, input: z.infer<typeof settingsInput
     await tx.tenantSettings.update({ where: { tenantId: ctx.tenantId }, data: input });
     await audit(tx, ctx, 'settings.update', 'TenantSettings', ctx.tenantId, input);
     return readSettings(tx, ctx);
+  });
+}
+
+export const logoInput = z.object({ logo: z.string().max(200_000, 'El logo es demasiado grande') });
+
+/** Sin la migración (o sin logo) devuelve ''. */
+export const readLogo = (ctx: Ctx) =>
+  withTenant(ctx.tenantId, async (tx) => (await tx.businessLogo.findUnique({ where: { tenantId: ctx.tenantId } }))?.data ?? '').catch(() => '');
+
+/** Guarda o quita ('') el logo. Solo imágenes PNG, JPG o WEBP cuyo contenido coincide. */
+export async function saveLogo(ctx: Ctx, input: z.infer<typeof logoInput>) {
+  need(ctx, 'settings.manage');
+  if (input.logo) {
+    const found = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/.exec(input.logo);
+    if (!found || sniffMime(Buffer.from(found[2], 'base64')) !== found[1]) throw new AppError('El logo debe ser una imagen PNG, JPG o WEBP');
+  }
+  return withTenant(ctx.tenantId, async (tx) => {
+    if (input.logo) await tx.businessLogo.upsert({ where: { tenantId: ctx.tenantId }, create: { tenantId: ctx.tenantId, data: input.logo }, update: { data: input.logo } });
+    else await tx.businessLogo.deleteMany({ where: { tenantId: ctx.tenantId } });
+    await audit(tx, ctx, 'settings.logo', 'TenantSettings', ctx.tenantId, { removed: !input.logo, size: input.logo.length });
+    return { logo: input.logo };
   });
 }
 

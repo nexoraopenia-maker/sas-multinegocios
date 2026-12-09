@@ -7,6 +7,8 @@ import type { Permission, Role } from './permissions';
 export interface SessionUser {
   id: string; name: string; email: string; role: Role; tenantId: string; tenantName: string;
   permissions: Permission[]; branchIds: string[]; features: Features; mustChangePassword: boolean; sessionExpiresAt: string;
+  /** Rubro del negocio (ausente en sesiones guardadas por versiones anteriores). */
+  businessType?: string;
   /** Presente solo si el SuperAdmin está en modo soporte sobre este negocio. */
   support?: { actorEmail: string; startedAt: string; expiresAt: string };
 }
@@ -45,7 +47,10 @@ export interface AdjustmentDto {
 export interface DeviceDto { deviceKey: string; branchId: string; series: string; lastNumber: number }
 
 export interface Snapshot {
-  takenAt: string; branchId: string; settings: SettingsDto; branches: BranchDto[]; categories: CategoryDto[];
+  takenAt: string; branchId: string; settings: SettingsDto;
+  /** Logo del negocio (data URL) para el comprobante impreso. */
+  logo?: string;
+  branches: BranchDto[]; categories: CategoryDto[];
   products: ProductDto[]; variants: VariantDto[]; lots: LotDto[]; balances: BalanceDto[]; customers: CustomerDto[];
   /** Cuentas por cobrar abiertas (solo con el módulo de crédito y permiso de cobro). */
   receivables?: ReceivableDto[];

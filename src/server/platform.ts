@@ -49,6 +49,29 @@ export async function createAccount(actor: AuthInfo, input: z.infer<typeof accou
   return { tenantId };
 }
 
+/**
+ * Cambia el rubro de una cuenta. No toca productos ni categorías existentes; opcionalmente agrega las categorías
+ * iniciales del rubro que aún no existan (por nombre).
+ */
+export async function setBusinessType(actor: AuthInfo, tenantId: string, input: { businessType: string; addCategories: boolean }) {
+  assertSuper(actor);
+  const businessType = accountInput.shape.businessType.parse(input.businessType);
+  const t = await findTenant(tenantId);
+  if (t.status === 'DELETED') throw conflict('La cuenta está eliminada');
+  return withPlatform(async (tx) => {
+    await tx.tenant.update({ where: { id: tenantId }, data: { businessType } });
+    await tx.$executeRaw`SELECT set_config('app.tenant_id', ${tenantId}, true)`;
+    let added = 0;
+    if (input.addCategories) {
+      const existing = new Set((await tx.category.findMany({ where: { tenantId }, select: { name: true } })).map((c) => c.name.toLowerCase()));
+      const missing = categoryTemplates(businessType).filter((c) => !existing.has(c.name.toLowerCase()));
+      if (missing.length) added = (await tx.category.createMany({ data: missing.map((c) => ({ tenantId, ...c })) })).count;
+    }
+    await audit(tx, by(actor, tenantId), 'account.business_type', 'Tenant', tenantId, { from: t.businessType, to: businessType, categoriesAdded: added });
+    return { added };
+  });
+}
+
 async function findTenant(id: string) {
   const t = await withPlatform((tx) => tx.tenant.findUnique({ where: { id } }));
   if (!t) throw notFound('Cuenta');
@@ -69,7 +92,7 @@ export async function setAccountStatus(actor: AuthInfo, tenantId: string, status
 const BACKUP_MODELS = [
   'tenantSettings', 'counter', 'branch', 'userBranch', 'category', 'product', 'variant', 'priceHistory', 'lot', 'stockMovement', 'stockBalance',
   'customer', 'device', 'syncOperation', 'cashSession', 'cashMovement', 'sale', 'saleItem', 'payment', 'saleReturn', 'voucher', 'transfer',
-  'transferItem', 'adjustment', 'purchaseDocument', 'purchaseScan', 'supervisorNotice', 'electronicDocument', 'electronicBatch', 'electronicBatchLine', 'receivable', 'receivableInstallment', 'importOrder', 'importOrderItem', 'restockLog', 'wholesalePriceHistory',
+  'transferItem', 'adjustment', 'purchaseDocument', 'purchaseScan', 'supervisorNotice', 'electronicDocument', 'electronicBatch', 'electronicBatchLine', 'businessLogo', 'receivable', 'receivableInstallment', 'importOrder', 'importOrderItem', 'restockLog', 'wholesalePriceHistory',
 ] as const;
 
 /** Respaldo completo del negocio (sin contraseñas ni secretos de SUNAT), comprimido y guardado en la plataforma. */
