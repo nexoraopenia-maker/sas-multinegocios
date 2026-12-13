@@ -28,6 +28,15 @@ describe('formatos de respuesta del servicio de consulta', () => {
     expect(parseLookupResponse({ nombre: 'MARIA SOLIS' }, DNI, 'DNI')?.name).toBe('MARIA SOLIS');
   });
 
+  it('no descarta una respuesta válida por claves ambiguas ni repite apellidos', () => {
+    // «numero» es el de la calle y «documento» el tipo: no son el número consultado.
+    expect(parseLookupResponse({ result: { razon_social: 'ACME SAC', numero: '123', documento: 'RUC' } }, RUC, 'RUC')?.name).toBe('ACME SAC');
+    // Un RUC de persona natural trae además el DNI.
+    expect(parseLookupResponse({ result: { dni: DNI, numeroDocumento: RUC, razonSocial: 'PEREZ JUAN' } }, RUC, 'RUC')?.name).toBe('PEREZ JUAN');
+    expect(parseLookupResponse({ result: { nombre: 'PÉREZ GOMEZ JUAN', apellido_paterno: 'Perez', apellido_materno: 'GOMEZ' } }, DNI, 'DNI')?.name).toBe('PÉREZ GOMEZ JUAN');
+    expect(parseLookupResponse({ result: { nombres: 'ROSA', apellido_paterno: 'ROS', apellido_materno: 'DIAZ' } }, DNI, 'DNI')?.name).toBe('ROSA ROS DIAZ');
+  });
+
   it('descarta fallos, otro número, respuestas vacías o con otra forma', () => {
     for (const bad of [null, 'x', [], {}, { success: false, result: { nombres: 'A', apellido_paterno: 'B' } }, { error: 'No encontrado' }, { result: { dni: '11111111', nombres: 'OTRO' } }, { result: { direccion: 'AV. 1' } }]) {
       expect(parseLookupResponse(bad, DNI, 'DNI')).toBeNull();

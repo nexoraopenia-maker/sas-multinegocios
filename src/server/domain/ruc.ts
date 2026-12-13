@@ -25,6 +25,8 @@ type Kind = 'RUC' | 'DNI';
 type Found = { name: string; address: string; status: string };
 
 const norm = (key: string) => key.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+/** Texto comparable: sin tildes, mayúsculas ni signos, conservando los espacios. */
+const norm2 = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 const clean = (v: unknown) => (typeof v === 'string' || typeof v === 'number' ? String(v).trim() : '');
 const real = (v: string) => (v && v !== '-' && v !== '--' ? v.slice(0, 200) : '');
 
@@ -59,8 +61,11 @@ export function parseLookupResponse(body: unknown, number: string, kind: Kind): 
   const root = body as Record<string, unknown>;
   if (root.success === false || root.ok === false || root.status === false || root.error) return null;
   const objects = layers(root);
-  const returned = pick(objects, ['ruc', 'dni', 'numerodocumento', 'numdocumento', 'documento', 'numero', 'nrodocumento']);
-  if (returned && returned !== number) return null;
+  // Solo cuentan los valores con forma de DNI o RUC: «numero» suele ser el de la calle y «documento», el tipo.
+  // Basta que uno coincida (un RUC de persona natural trae además su DNI).
+  const returned = ['ruc', 'dni', 'numerodocumento', 'numdocumento', 'documento', 'numero', 'nrodocumento']
+    .map((key) => pick(objects, [key])).filter((v) => /^(\d{8}|\d{11})$/.test(v));
+  if (returned.length && !returned.includes(number)) return null;
 
   let name = '';
   if (kind === 'RUC') {
@@ -70,7 +75,9 @@ export function parseLookupResponse(body: unknown, number: string, kind: Kind): 
     const first = pick(objects, ['nombres', 'prenombres', 'nombre', 'name']);
     const father = pick(objects, ['apellidopaterno', 'apepaterno', 'paterno', 'primerapellido', 'apellidop']);
     const mother = pick(objects, ['apellidomaterno', 'apematerno', 'materno', 'segundoapellido', 'apellidom']);
-    name = full || (first && (father || mother) ? [first, father, mother].filter(Boolean).join(' ') : first);
+    // Algunos proveedores ponen el nombre completo en «nombre»: no se le repiten los apellidos.
+    const complete = !!father && ` ${norm2(first)} `.includes(` ${norm2(father)} `);
+    name = full || (first && !complete && (father || mother) ? [first, father, mother].filter(Boolean).join(' ') : first);
   }
   if (!name) return null;
   return {
