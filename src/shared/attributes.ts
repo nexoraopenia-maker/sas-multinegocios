@@ -46,7 +46,7 @@ const attr = (key: string, label: string, extra: Partial<AttributeDef> = {}): At
   ({ key, label, type: 'text', options: [], required: false, perVariant: true, ...extra });
 
 export const BUSINESS_TYPES = {
-  joyeria: 'Joyería', ropa: 'Ropa', zapatillas: 'Zapatillas', comercio: 'Comercio general', mixta: 'Tienda mixta', autopartes: 'Autopartes y repuestos',
+  joyeria: 'Joyería', ropa: 'Ropa', zapatillas: 'Zapatillas', comercio: 'Comercio general', mixta: 'Tienda mixta', autopartes: 'Autopartes y repuestos', perfumeria: 'Perfumería y boutique',
 } as const;
 export type BusinessType = keyof typeof BUSINESS_TYPES;
 
@@ -62,6 +62,14 @@ const T: Record<string, CategoryTemplate> = {
   alimentos: { name: 'Alimentos y bebidas', tracksExpiry: true, attributes: [attr('presentacion', 'Presentación'), attr('sabor', 'Sabor')] },
   repuestos: { name: 'Repuestos', tracksExpiry: false, attributes: [
     attr('numero_parte', 'N.º de parte (OEM)'), attr('vehiculo', 'Vehículo compatible', { perVariant: false }), attr('posicion', 'Posición / lado')] },
+  // Perfumería: concentración y presentación distinguen cada variante; género y familia describen al producto.
+  perfumes: { name: 'Perfumes', tracksExpiry: false, attributes: [
+    attr('concentracion', 'Concentración', { type: 'select', options: ['Parfum', 'EDP', 'EDT', 'EDC', 'Body Mist'] }),
+    attr('presentacion', 'Presentación', { type: 'select', options: ['10 ml', '30 ml', '50 ml', '75 ml', '80 ml', '100 ml', '125 ml', '200 ml', '250 ml'] }),
+    attr('genero', 'Género', { type: 'select', options: ['Mujer', 'Hombre', 'Unisex'], perVariant: false }),
+    attr('familia_olfativa', 'Familia olfativa', { type: 'select', options: ['Cítrica', 'Floral', 'Frutal', 'Amaderada', 'Oriental', 'Fresca', 'Gourmand', 'Aromática'], perVariant: false })] },
+  cosmetica: { name: 'Cosmética y cuidado personal', tracksExpiry: false, attributes: [
+    attr('presentacion', 'Presentación'), attr('tono', 'Tono / aroma'), attr('genero', 'Género', { type: 'select', options: ['Mujer', 'Hombre', 'Unisex'], perVariant: false })] },
   // Sin vencimiento de partida: cada negocio lo activa en la categoría o el producto si lo necesita.
   fluidos: { name: 'Lubricantes y fluidos', tracksExpiry: false, attributes: [attr('presentacion', 'Presentación'), attr('especificacion', 'Especificación / viscosidad')] },
 };
@@ -74,6 +82,7 @@ export function categoryTemplates(type: BusinessType): CategoryTemplate[] {
     case 'zapatillas': return [T.zapatillas, T.general];
     case 'mixta': return [T.ropa, T.alimentos, T.general];
     case 'autopartes': return [T.repuestos, T.fluidos, T.general];
+    case 'perfumeria': return [T.perfumes, T.cosmetica, T.ropa, T.general];
     default: return [T.general, T.alimentos];
   }
 }

@@ -209,6 +209,15 @@ model ContactPhone {
   @@id([tenantId, branchId])
 }
 
+/// Dirección del cliente (domicilio fiscal de una empresa, por ejemplo). Aparte para tolerar el despliegue sin migrar.
+model CustomerAddress {
+  tenantId   String
+  customerId String
+  address    String
+
+  @@id([tenantId, customerId])
+}
+
 model Counter {
   tenantId String
   key      String

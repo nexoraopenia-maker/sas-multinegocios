@@ -72,6 +72,11 @@ export const readPhones = (ctx: Ctx): Promise<Record<string, string>> =>
   withTenant(ctx.tenantId, async (tx) => Object.fromEntries((await tx.contactPhone.findMany({ where: { tenantId: ctx.tenantId } })).map((p) => [p.branchId, p.phone])))
     .catch(() => ({}));
 
+/** Direcciones de los clientes, por id de cliente. Sin la migración devuelve {}. */
+export const readAddresses = (ctx: Ctx): Promise<Record<string, string>> =>
+  withTenant(ctx.tenantId, async (tx) => Object.fromEntries((await tx.customerAddress.findMany({ where: { tenantId: ctx.tenantId } })).map((a) => [a.customerId, a.address])))
+    .catch(() => ({}));
+
 /** Guarda o quita ('') el teléfono del negocio o de una sucursal. */
 export async function savePhone(ctx: Ctx, input: z.infer<typeof phoneInput>) {
   need(ctx, 'settings.manage');

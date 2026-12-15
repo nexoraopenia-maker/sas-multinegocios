@@ -139,3 +139,14 @@ Un equipo sin conexión se entera de una suspensión la próxima vez que se cone
 - En *Inventario*, el botón **Editar** de cada producto abre una ventana con todos sus datos (nombre, marca, categoría, SKU, códigos, precios, variantes). Al guardar, la ventana se cierra y el inventario sigue con tu búsqueda.
 - Dentro de esa ventana está **Eliminar producto**, con confirmación. Solo se elimina si nunca tuvo ventas, comprobantes, compras ni movimientos de stock (incluido el stock inicial). Si ya tiene historial, el sistema lo explica: corrige su nombre o desactívalo para que no aparezca en las ventas.
 - Los demás roles (supervisor, almacén, caja, vendedor, reponedor) y el modo soporte no ven estas acciones y el servidor las rechaza. Crear productos nuevos sigue como antes.
+
+## Datos fiscales en boletas y facturas
+- **Emisor:** el comprobante electrónico imprime «Razón social», «RUC» y «Domicilio fiscal» del negocio. Se toman de *Configuración → SUNAT* (razón social y domicilio fiscal); si no cargaste la razón social se usa el nombre del negocio, y si no cargaste el domicilio fiscal esa línea no aparece.
+- **Cliente:** razón social o nombre, RUC o DNI y **dirección**. En *Cobrar*, el campo *Dirección* (en factura, *Dirección fiscal*) se rellena solo al consultar el RUC o al elegir un cliente registrado, y puedes corregirlo; queda guardado en su ficha.
+- El comprobante interno no es boleta ni factura: no lleva domicilio fiscal. La dirección impresa es la vigente al imprimir.
+
+## Buscar productos con marca y presentación
+- Al buscar en **Vender** o en **Inventario**, cada resultado muestra el **nombre, la marca** (azul; «Sin marca» si no se registró) y la **concentración, presentación, talla…** de la variante, además del SKU, la categoría, el precio y el **stock** (verde normal, ámbar bajo el mínimo, rojo sin stock). Se busca por nombre, marca, categoría, SKU, código de barras o cualquier atributo («dior edp 100»).
+- Si dos artículos son idénticos en nombre, marca y atributos, se muestra el final del código de barras para distinguirlos. Si aparece «Mostrando 20 de N», escribe la marca o la presentación.
+- **Perfumería y boutique:** el SuperAdmin puede asignar ese rubro a una cuenta (Cuentas → rubro, con «agregar categorías»). La categoría Perfumes pide concentración (EDP, EDT, Parfum, EDC, Body Mist) y presentación (30 ml, 50 ml, 100 ml…) por variante, y género y familia olfativa por producto; ninguno es obligatorio. Para ofrecer otras opciones, edita la categoría en **Categorías**.
+- Al crear un producto, la marca sugiere las ya usadas y se avisa si ya existe uno con el mismo nombre y marca: en ese caso agrega una variante en lugar de duplicarlo.

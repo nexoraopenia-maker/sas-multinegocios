@@ -10,7 +10,7 @@ import { todayISO } from '@/shared/stock';
 import { FISCAL_DOCS } from '@/shared/fiscal';
 import { audit } from '../audit';
 import { need, needBranch, needModule, type Ctx } from '../context';
-import { lock } from '../db';
+import { lock, optional } from '../db';
 import { AppError, conflict, notFound } from '../errors';
 import { createSchedule, customerOverdue } from './credit';
 import { onSaleReversed } from './fiscal-annul';
@@ -101,7 +101,18 @@ export const createSale: Handler<'sale.create'> = async (tx, ctx, p, meta) => {
         await audit(tx, ctx, 'customer.update', 'Customer', found.id, { changes, saleId: p.saleId });
       }
     }
-    customerId = (found ?? (await tx.customer.create({ data: { ...p.customer, tenantId: ctx.tenantId } }))).id;
+    const { address, ...fields } = p.customer;
+    customerId = (found ?? (await tx.customer.create({ data: { ...fields, tenantId: ctx.tenantId } }))).id;
+    // La dirección es accesoria: si aún no existe su tabla, la venta se registra igual sin ella.
+    if (address) {
+      const key = { tenantId: ctx.tenantId, customerId };
+      await optional(tx, async () => {
+        const current = await tx.customerAddress.findUnique({ where: { tenantId_customerId: key } });
+        if (current?.address === address) return;
+        await tx.customerAddress.upsert({ where: { tenantId_customerId: key }, create: { ...key, address }, update: { address } });
+        if (found) await audit(tx, ctx, 'customer.update', 'Customer', customerId!, { changes: { address }, saleId: p.saleId });
+      }, undefined);
+    }
   } else if (p.customerId) {
     const found = await tx.customer.findFirst({ where: { tenantId: ctx.tenantId, id: p.customerId } });
     if (!found) throw notFound('Cliente');

@@ -6,12 +6,12 @@ import { receiptNumber } from '@/shared/codes';
 import { formatDocNumber, IGV_RATE } from '@/shared/fiscal-docs';
 import { money } from '@/shared/money';
 import { PAYMENT_LABELS, type PaymentMethodT } from '@/shared/operations';
-import { receiptModel, receiptPhone, type SaleFiscal } from '@/shared/receipt';
+import { receiptBuyer, receiptHeader, receiptModel, receiptPhone, type SaleFiscal } from '@/shared/receipt';
 import type { SettingsDto } from '@/shared/snapshot';
 
 export interface ReceiptData {
   series: string; number: number; occurredAt: string; status?: string; user: string; branch: string; branchAddress?: string;
-  customer?: { name: string; docNumber: string; phone: string; email: string } | null;
+  customer?: { name: string; docNumber: string; phone: string; email: string; address?: string } | null;
   items: { description: string; quantity: number; unitPrice: number; discount: number; total: number }[];
   subtotal: number; discount: number; total: number; payments: { method: PaymentMethodT; amount: number }[]; change?: number; pending?: boolean;
   /** Comprobante electrónico de la venta, si se emitió. */
@@ -24,32 +24,27 @@ export interface ReceiptData {
 
 const date = (iso: string) => new Date(iso).toLocaleDateString('es-PE', { timeZone: 'America/Lima', day: '2-digit', month: '2-digit', year: 'numeric' });
 const time = (iso: string) => new Date(iso).toLocaleTimeString('es-PE', { timeZone: 'America/Lima', hour: '2-digit', minute: '2-digit', hour12: false });
-const docLabel = (number: string) => (number.length === 11 ? 'RUC' : number.length === 8 ? 'DNI' : 'Doc.');
 
 export function Receipt({ data, settings, logo, phones, branchId = '' }: { data: ReceiptData; settings: SettingsDto; logo?: string; phones?: Record<string, string>; branchId?: string }) {
   const [format, setFormat] = useState<'ticket' | 'a4'>('ticket');
   const model = receiptModel(data.fiscal);
-  const businessPhone = receiptPhone(phones, branchId);
   const fiscal = model.electronic ? data.fiscal! : null;
   const number = fiscal ? formatDocNumber(fiscal.series, fiscal.number) : receiptNumber(data.series, data.number);
-  const ruc = fiscal?.issuer.ruc || settings.taxId;
-  const legalName = fiscal?.issuer.legalName ?? '';
-  const buyer = fiscal
-    ? { name: fiscal.buyerName || 'CLIENTES VARIOS', doc: fiscal.buyerDocNumber }
-    : { name: data.customer?.name || 'CLIENTES VARIOS', doc: data.customer?.docNumber ?? '' };
+  const head = receiptHeader({ electronic: !!fiscal, businessName: settings.legalName, taxId: settings.taxId, issuer: fiscal?.issuer, branch: data.branch, branchAddress: data.branchAddress, phone: receiptPhone(phones, branchId) });
+  const buyer = receiptBuyer(fiscal, data.customer);
   const qr = useMemo(() => {
     if (!model.qr) return '';
     try { return `data:image/svg+xml;utf8,${encodeURIComponent(bwip.toSVG({ bcid: 'qrcode', text: model.qr, scale: 2 }))}`; } catch { return ''; }
   }, [model.qr]);
 
   const share = encodeURIComponent([
-    settings.legalName, `${model.title} ${number}`, `${date(data.occurredAt)} ${time(data.occurredAt)}`,
+    head.name, ...(head.legalName && head.legalName !== head.name ? [`Razón social: ${head.legalName}`] : []), ...(head.ruc ? [`RUC ${head.ruc}`] : []), `${model.title} ${number}`, `${date(data.occurredAt)} ${time(data.occurredAt)}`,
     ...data.items.map((i) => `${i.quantity} x ${i.description}: ${money(i.total)}`), `TOTAL: ${money(data.total)}`, ...model.conditions, settings.ticketFooter,
   ].filter(Boolean).join('\n'));
   const phone = data.customer?.phone.replace(/\D/g, '') ?? '';
   const offline = typeof navigator !== 'undefined' && !navigator.onLine;
   // CSS no admite alto automático de página: se estima según el contenido del ticket.
-  const ticketHeight = 130 + (businessPhone ? 5 : 0) + (logo ? 22 : 0) + (qr ? 42 : 0) + (fiscal?.payment?.type === 'Crédito' ? fiscal.payment.installments.length * 5 : 0)
+  const ticketHeight = 130 + (head.phone ? 5 : 0) + (head.fiscalAddress ? 8 : 0) + (head.legalName ? 5 : 0) + (head.commercialName ? 5 : 0) + (buyer.address ? 8 : 0) + (logo ? 22 : 0) + (qr ? 42 : 0) + (fiscal?.payment?.type === 'Crédito' ? fiscal.payment.installments.length * 5 : 0)
     + data.items.reduce((h, i) => h + 6 + Math.floor(i.description.length / 22) * 4 + (i.discount > 0 ? 4 : 0), 0) + data.payments.length * 5;
   const sharing = (href: string, label: string) => offline
     ? <button type="button" className="btn" disabled title="Requiere conexión">{label} (sin conexión)</button>
@@ -68,22 +63,26 @@ export function Receipt({ data, settings, logo, phones, branchId = '' }: { data:
       <article className={`receipt print-area ${format}`}>
         <header>
           {/* eslint-disable-next-line @next/next/no-img-element -- data URL guardada por el negocio; funciona sin conexión */}
-          {logo && <img className="logo" src={logo} alt={`Logo de ${settings.legalName}`} />}
-          <b className="brand-name">{settings.legalName}</b>
-          {legalName && legalName !== settings.legalName && <div>{legalName}</div>}
-          {ruc && <div>RUC {ruc}</div>}
-          {fiscal?.issuer.address && <div>{fiscal.issuer.address}</div>}
-          <div>Sucursal: {data.branch}{data.branchAddress && data.branchAddress !== fiscal?.issuer.address ? ` · ${data.branchAddress}` : ''}</div>
-          {businessPhone && <div className="phone">Tel.: {businessPhone}</div>}
+          {logo && <img className="logo" src={logo} alt={`Logo de ${head.name || 'negocio'}`} />}
+          {head.commercialName && <b className="brand-name">{head.commercialName}</b>}
+          {head.legalName
+            ? <div className={head.commercialName ? 'legal-name' : 'brand-name legal-name'}>Razón social: <b>{head.legalName}</b></div>
+            : head.name && <b className="brand-name">{head.name}</b>}
+          {head.ruc && <div>RUC: {head.ruc}</div>}
+          {head.fiscalAddress && <div>Domicilio fiscal: {head.fiscalAddress}</div>}
+          {head.branch && <div>Sucursal: {head.branch}</div>}
+          {head.branchAddress && <div>{head.fiscalAddress ? 'Dirección del local' : 'Dirección'}: {head.branchAddress}</div>}
+          {head.phone && <div className="phone">Tel.: {head.phone}</div>}
         </header>
         <div className="doc-title"><b>{model.title}</b><b>{number}</b></div>
         {data.status === 'VOIDED' && <p className="doc-flag">*** VENTA ANULADA ***</p>}
         <dl className="meta">
           <div><dt>Fecha</dt><dd>{date(data.occurredAt)} {time(data.occurredAt)}</dd></div>
-          <div><dt>Cajero(a)</dt><dd>{data.user}</dd></div>
+          {data.user?.trim() && <div><dt>Cajero(a)</dt><dd>{data.user}</dd></div>}
           {fiscal && <div><dt>Venta</dt><dd>{receiptNumber(data.series, data.number)}</dd></div>}
-          <div><dt>{fiscal?.docType === '01' ? 'Razón social' : 'Cliente'}</dt><dd>{buyer.name}</dd></div>
-          {buyer.doc && <div><dt>{docLabel(buyer.doc)}</dt><dd>{buyer.doc}</dd></div>}
+          <div><dt>{buyer.nameLabel}</dt><dd>{buyer.name}</dd></div>
+          {buyer.doc && <div><dt>{buyer.docLabel}</dt><dd>{buyer.doc}</dd></div>}
+          {buyer.address && <div><dt>{fiscal?.docType === '01' ? 'Dirección fiscal' : 'Dirección'}</dt><dd>{buyer.address}</dd></div>}
           {fiscal?.payment && <div><dt>Forma de pago</dt><dd>{fiscal.payment.type}</dd></div>}
           {fiscal?.payment?.type === 'Crédito' && fiscal.payment.installments.map((c, n) => <div key={n}><dt>Cuota {n + 1}{c.dueDate ? ` · ${c.dueDate}` : ''}</dt><dd>{money(c.amount)}</dd></div>)}
         </dl>

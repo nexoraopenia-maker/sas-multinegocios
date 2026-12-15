@@ -29,7 +29,7 @@ interface DemoVariant {
   /** Segundo lote, para probar la venta por orden de vencimiento (FEFO). */
   extraLot?: { expiresIn: number; stock: number };
 }
-interface DemoProduct { category: string; name: string; attributes?: AttributeValues; variants: DemoVariant[] }
+interface DemoProduct { category: string; name: string; /** Marca del producto (por defecto «Demo»). */ brand?: string; attributes?: AttributeValues; variants: DemoVariant[] }
 
 const PRODUCTS: DemoProduct[] = [
   { category: 'Ropa', name: 'Polo básico de algodón', attributes: { material: 'Algodón' }, variants: [
@@ -70,6 +70,28 @@ const PRODUCTS: DemoProduct[] = [
   ] },
   { category: 'General', name: 'Bolsa de regalo', variants: [
     { sku: 'DEMO-BOL-M', attributes: { presentacion: 'Mediana' }, price: 4, cost: 1.5, stock: 30, min: 10 },
+  ] },
+  // Perfumería: mismo nombre y marca con distinta concentración y presentación, para probar la búsqueda del POS.
+  { category: 'Perfumes', name: 'Sauvage', brand: 'Dior', attributes: { genero: 'Hombre', familia_olfativa: 'Aromática' }, variants: [
+    { sku: 'DEMO-PER-SAU-EDT100', attributes: { concentracion: 'EDT', presentacion: '100 ml' }, price: 459, cost: 310, stock: 6, min: 2 },
+    { sku: 'DEMO-PER-SAU-EDP100', attributes: { concentracion: 'EDP', presentacion: '100 ml' }, price: 529, cost: 360, stock: 4, min: 2 },
+    { sku: 'DEMO-PER-SAU-EDP50', attributes: { concentracion: 'EDP', presentacion: '50 ml' }, price: 389, cost: 265, stock: 3, min: 2 },
+  ] },
+  { category: 'Perfumes', name: 'Good Girl', brand: 'Carolina Herrera', attributes: { genero: 'Mujer', familia_olfativa: 'Oriental' }, variants: [
+    { sku: 'DEMO-PER-GGI-EDP80', attributes: { concentracion: 'EDP', presentacion: '80 ml' }, price: 459, cost: 310, stock: 4, min: 2 },
+    { sku: 'DEMO-PER-GGI-EDP50', attributes: { concentracion: 'EDP', presentacion: '50 ml' }, price: 369, cost: 250, stock: 1, min: 2 },
+  ] },
+  { category: 'Perfumes', name: '212 VIP Rosé', brand: 'Carolina Herrera', attributes: { genero: 'Mujer', familia_olfativa: 'Frutal' }, variants: [
+    { sku: 'DEMO-PER-212-EDP80', attributes: { concentracion: 'EDP', presentacion: '80 ml' }, price: 399, cost: 270, stock: 5, min: 2 },
+  ] },
+  { category: 'Perfumes', name: 'Acqua di Giò', brand: 'Giorgio Armani', attributes: { genero: 'Hombre', familia_olfativa: 'Fresca' }, variants: [
+    { sku: 'DEMO-PER-ACQ-EDT100', attributes: { concentracion: 'EDT', presentacion: '100 ml' }, price: 419, cost: 285, stock: 0, min: 2 },
+  ] },
+  { category: 'Perfumes', name: 'Khamrah', brand: 'Lattafa', attributes: { genero: 'Unisex', familia_olfativa: 'Oriental' }, variants: [
+    { sku: 'DEMO-PER-KHA-EDP100', attributes: { concentracion: 'EDP', presentacion: '100 ml' }, price: 189, cost: 120, stock: 8, min: 3 },
+  ] },
+  { category: 'Perfumes', name: 'Bare Vanilla', brand: "Victoria's Secret", attributes: { genero: 'Mujer', familia_olfativa: 'Gourmand' }, variants: [
+    { sku: 'DEMO-PER-BAR-MIST250', attributes: { concentracion: 'Body Mist', presentacion: '250 ml' }, price: 79, cost: 45, stock: 12, min: 4 },
   ] },
 ];
 
@@ -133,7 +155,7 @@ export async function seedDemo(options: { email?: string; password?: string } = 
   };
 
   const categoryIds = new Map(existing.map((c) => [c.name, c.id]));
-  const templates = [...categoryTemplates('mixta'), ...categoryTemplates('zapatillas'), ...categoryTemplates('joyeria')];
+  const templates = [...categoryTemplates('mixta'), ...categoryTemplates('zapatillas'), ...categoryTemplates('joyeria'), ...categoryTemplates('perfumeria')];
   for (const name of new Set(PRODUCTS.map((p) => p.category))) {
     if (categoryIds.has(name)) continue;
     const template = templates.find((t) => t.name === name)!;
@@ -149,7 +171,7 @@ export async function seedDemo(options: { email?: string; password?: string } = 
       await lock(tx, `catalog:${tenantId}`);
       if (await tx.variant.findFirst({ where: { tenantId, sku: { in: p.variants.map((v) => v.sku) } } })) return 0;
       await saveProductTx(tx, ctx, productInput.parse({
-        categoryId: categoryIds.get(p.category), name: p.name, brand: 'Demo', description: 'Producto de ejemplo',
+        categoryId: categoryIds.get(p.category), name: p.name, brand: p.brand ?? 'Demo', description: 'Producto de ejemplo',
         tracksExpiry, attributes: p.attributes ?? {}, branchId: branch.id,
         variants: p.variants.map((v) => ({
           sku: v.sku, attributes: v.attributes ?? {}, price: v.price, cost: v.cost, minStock: v.min ?? 0, initialStock: v.stock,

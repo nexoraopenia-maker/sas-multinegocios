@@ -20,7 +20,7 @@ export const payloads = {
   'sale.create': z.object({
     saleId: id, branchId: ref, series: z.string().min(1).max(20), number: z.number().int().positive(),
     cashSessionId: id.nullish(),
-    customer: z.object({ id, name: z.string().trim().min(1).max(120), docNumber: text.default(''), phone: text.default(''), email: text.default('') }).nullish(),
+    customer: z.object({ id, name: z.string().trim().min(1).max(120), docNumber: text.default(''), phone: text.default(''), email: text.default(''), address: z.string().trim().max(200).default('') }).nullish(),
     customerId: ref.nullish(),
     /** Comprobante electrónico pedido. Sin él, la venta es un comprobante interno. */
     fiscalDoc: z.enum(['BOLETA', 'FACTURA']).nullish(),

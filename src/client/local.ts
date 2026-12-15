@@ -37,7 +37,7 @@ export function applyPending(base: Snapshot, items: OutboxItem[]): Snapshot {
           // Misma regla que el servidor: se corrigen nombre y contacto; el documento solo se completa.
           else {
             const old = s.customers[i];
-            s.customers[i] = { ...old, name: p.customer.name || old.name, phone: p.customer.phone || old.phone, email: p.customer.email || old.email, docNumber: old.docNumber || p.customer.docNumber };
+            s.customers[i] = { ...old, name: p.customer.name || old.name, phone: p.customer.phone || old.phone, email: p.customer.email || old.email, address: p.customer.address || old.address, docNumber: old.docNumber || p.customer.docNumber };
           }
         }
         if (p.credit && s.receivables) {

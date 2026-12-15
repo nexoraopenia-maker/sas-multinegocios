@@ -55,7 +55,7 @@ describe('autocompletado por DNI o RUC en el formulario', () => {
   });
 
   it('un DNI registrado trae sus datos y el nombre escrito a mano no se pisa con la consulta', () => {
-    expect(typeDocument(EMPTY_STATE, DNI, [registered]).form).toEqual(registered);
+    expect(typeDocument(EMPTY_STATE, DNI, [registered]).form).toEqual({ ...registered, address: '' });
     const typed = { ...typeDocument(EMPTY_STATE, DNI, []), form: { ...EMPTY_STATE.form, docNumber: DNI, name: 'Juanito' } };
     expect(applyLookupAnswer(typed, answer).form.name).toBe('Juanito');
     const filled = applyLookupAnswer(typeDocument(EMPTY_STATE, DNI, []), answer);

@@ -51,7 +51,7 @@ describe('cuenta de demostración', () => {
     });
     expect(alerts.expired.map((a) => a.sku)).toEqual(['DEMO-GAL-200']);
     expect(alerts.expiring.map((a) => a.sku)).toEqual(['DEMO-CHO-100']);
-    expect(alerts.lowStock.map((a) => a.sku).sort()).toEqual(['DEMO-AGU-625', 'DEMO-CAS-M', 'DEMO-ZAP-42']);
+    expect(alerts.lowStock.map((a) => a.sku).sort()).toEqual(['DEMO-AGU-625', 'DEMO-CAS-M', 'DEMO-PER-ACQ-EDT100', 'DEMO-PER-GGI-EDP50', 'DEMO-ZAP-42']);
   });
 
   it('permite vender y descuenta el stock', async () => {

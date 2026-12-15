@@ -13,7 +13,7 @@ import { todayISO } from '@/shared/stock';
 type Row = { id: string; series: string; number: number; total: number; status: string; user: string; occurredAt: string; methods: PaymentMethodT[]; document?: string | null };
 type Detail = Row & {
   branchId: string; subtotal: number; discount: number; voidReason: string | null;
-  customer: { name: string; docNumber: string; phone: string; email: string } | null;
+  customer: { name: string; docNumber: string; phone: string; email: string; address?: string } | null;
   items: { id: string; description: string; quantity: number; unitPrice: number; discount: number; total: number; returnedQty: number }[];
   payments: { method: PaymentMethodT; amount: number }[];
   fiscal: SaleFiscal | null;

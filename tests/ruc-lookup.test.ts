@@ -17,8 +17,8 @@ const record = { id: 'c1', name: 'Acme SAC', docNumber: ACME, phone: '987654321'
 describe('formulario del cliente en la factura', () => {
   it('el RUC de un cliente registrado trae sus datos; cambiarlo no arrastra los del anterior', () => {
     const found = typeInvoiceDocument(EMPTY_STATE, ACME, [record]);
-    expect(found.form).toEqual(record);
-    expect(typeInvoiceDocument(found, OTHER, [record])).toEqual({ form: { id: '', name: '', docNumber: OTHER, phone: '', email: '' }, record: null, autoName: '' });
+    expect(found.form).toEqual({ ...record, address: '' });
+    expect(typeInvoiceDocument(found, OTHER, [record])).toEqual({ form: { id: '', name: '', docNumber: OTHER, phone: '', email: '', address: '' }, record: null, autoName: '', autoAddress: '' });
     expect(pickBuyer(found, undefined)).toEqual(EMPTY_STATE);
     // A un cliente sin documento se le completa, sin perder su ficha.
     const noDoc = pickBuyer(EMPTY_STATE, { ...record, docNumber: '' });

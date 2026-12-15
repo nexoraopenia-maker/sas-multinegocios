@@ -55,3 +55,61 @@ export function receiptModel(fiscal: SaleFiscal | null | undefined): ReceiptMode
 export function receiptPhone(phones: Record<string, string> | undefined, branchId: string): string {
   return phones?.[branchId] || phones?.[''] || '';
 }
+
+/** Texto seguro: nunca «undefined», «null» ni espacios sueltos. */
+const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+export interface ReceiptHeader {
+  /** Primera línea, siempre presente si el negocio tiene nombre. */
+  name: string;
+  /** Razón social del emisor (solo comprobantes electrónicos). */
+  legalName: string;
+  /** Nombre comercial, solo si es distinto de la razón social. */
+  commercialName: string;
+  ruc: string;
+  /** Domicilio fiscal del emisor (solo electrónicos con la dirección configurada). */
+  fiscalAddress: string;
+  branch: string;
+  /** Dirección del local, si es distinta del domicilio fiscal. */
+  branchAddress: string;
+  phone: string;
+}
+
+/**
+ * Datos del emisor que se imprimen. Electrónico: razón social y domicilio fiscal del emisor, rotulados;
+ * interno: el nombre del negocio. Todo dato vacío o repetido se omite.
+ */
+export function receiptHeader(input: { electronic: boolean; businessName: string; taxId: string; issuer?: SaleFiscal['issuer'] | null; branch: string; branchAddress?: string; phone?: string }): ReceiptHeader {
+  const business = text(input.businessName);
+  const issuer = input.electronic ? input.issuer : null;
+  const legalName = text(issuer?.legalName) || (input.electronic ? business : '');
+  const fiscalAddress = text(issuer?.address);
+  const branchAddress = text(input.branchAddress);
+  return {
+    name: input.electronic ? (business && legalName && !same(business, legalName) ? business : legalName) || business : business,
+    legalName,
+    commercialName: input.electronic && business && legalName && !same(business, legalName) ? business : '',
+    ruc: text(issuer?.ruc) || text(input.taxId),
+    fiscalAddress,
+    branch: text(input.branch),
+    branchAddress: branchAddress && !same(branchAddress, fiscalAddress) ? branchAddress : '',
+    phone: text(input.phone),
+  };
+}
+
+export interface ReceiptBuyer { nameLabel: string; name: string; docLabel: string; doc: string; address: string }
+
+/** Datos del cliente tal como se imprimen: en la factura, razón social y RUC; sin cliente, «CLIENTES VARIOS». */
+export function receiptBuyer(fiscal: SaleFiscal | null | undefined, customer: { name?: string; docNumber?: string; address?: string } | null | undefined): ReceiptBuyer {
+  const doc = text(fiscal ? fiscal.buyerDocNumber : customer?.docNumber);
+  const name = text(fiscal ? fiscal.buyerName : customer?.name) || 'CLIENTES VARIOS';
+  const known = !!doc || name !== 'CLIENTES VARIOS';
+  return {
+    nameLabel: fiscal?.docType === '01' ? 'Razón social' : 'Cliente',
+    name,
+    docLabel: doc.length === 11 ? 'RUC' : doc.length === 8 ? 'DNI' : 'Doc.',
+    doc,
+    address: known ? text(customer?.address) : '',
+  };
+}

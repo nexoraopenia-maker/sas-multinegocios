@@ -18,7 +18,7 @@ export interface ProductDto { id: string; categoryId: string; name: string; bran
 export interface VariantDto { id: string; productId: string; sku: string; barcode: string; attributes: AttributeValues; price: number; wholesalePrice: number | null; wholesaleMinQty: number | null; cost: number | null; minStock: number; active: boolean }
 export interface LotDto { id: string; variantId: string; code: string; expiresAt: string | null }
 export interface BalanceDto { branchId: string; variantId: string; lotId: string | null; quantity: number }
-export interface CustomerDto { id: string; name: string; docNumber: string; phone: string; email: string; /** Cupo de crédito (solo con el módulo de crédito); null = sin tope. */ creditLimit?: number | null }
+export interface CustomerDto { id: string; name: string; docNumber: string; phone: string; email: string; /** Dirección o domicilio fiscal, si se registró. */ address?: string; /** Cupo de crédito (solo con el módulo de crédito); null = sin tope. */ creditLimit?: number | null }
 export interface ReceivableDto {
   id: string; saleId: string; receipt: string; customerId: string; customerName: string; branchId: string; total: number; principal: number; balance: number;
   /** Vencimiento de la primera cuota. */

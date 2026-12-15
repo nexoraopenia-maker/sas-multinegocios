@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { api } from '@/client/api';
 import { useStore } from '@/client/store';
 import { Field, Modal, Notice, Page, useAction } from '@/client/ui/kit';
-import { brandOf, ProductPicker, stockOf, useItems, type Item } from '@/client/ui/products';
+import { ItemTitle, ProductPicker, StockTag, stockOf, useItems, type Item } from '@/client/ui/products';
 import { Receipt, type ReceiptData } from '@/client/ui/Receipt';
 import { offersOptionalExpiry } from '@/shared/attributes';
 import { applyLookupAnswer, buyerPayload, EMPTY_STATE, isLookupDocument, pickBuyer, typeDocument, type BuyerForm, type BuyerState, type RucAnswer } from '@/shared/buyer';
@@ -216,7 +216,7 @@ export default function Pos() {
               const stock = stockOf(s, branchId, l.variantId);
               return (
                 <li key={`${l.variantId}-${i}`} className="card">
-                  <div className="row between"><span><b>{item.label}</b><small><span className="tag brand-tag">{brandOf(item)}</span> SKU {item.variant.sku}{can('prices.view') ? ` · ${money(unit(l))} c/u` : ''}</small></span><button className="btn ghost" onClick={() => setCart(cart.filter((_, j) => j !== i))} aria-label={`Quitar ${item.label}`}>✕</button></div>
+                  <div className="row between"><span className="cart-head"><ItemTitle item={item} /><small>SKU {item.variant.sku}{can('prices.view') ? ` · ${money(unit(l))} c/u` : ''}</small></span><button className="btn ghost" onClick={() => setCart(cart.filter((_, j) => j !== i))} aria-label={`Quitar ${item.label}`}>✕</button></div>
                   <div className="line-grid">
                     <Field label="Cantidad">
                       <span className="stepper">
@@ -243,7 +243,7 @@ export default function Pos() {
                       </select>
                     </Field>
                   )}
-                  {n(l.quantity) > stock && <small className="warn-text">Stock en esta sucursal: {stock}</small>}
+                  {n(l.quantity) > stock ? <small className="warn-text">Stock en esta sucursal: {stock}</small> : <StockTag stock={stock} min={item.variant.minStock} />}
                 </li>
               );
             })}
@@ -328,10 +328,11 @@ export default function Pos() {
               {invoice ? [documentField, nameField] : [nameField, documentField]}
               <Field label="Celular"><input inputMode="tel" value={customer.phone} onChange={(e) => setCustomer({ ...customer, phone: e.target.value })} /></Field>
               <Field label="Correo"><input type="email" value={customer.email} onChange={(e) => setCustomer({ ...customer, email: e.target.value })} /></Field>
+              <Field label={invoice ? 'Dirección fiscal' : 'Dirección'}><input maxLength={200} value={customer.address ?? ''} onChange={(e) => setCustomer({ ...customer, address: e.target.value })} /></Field>
             </div>
             {needsLookup && !answer && <p className="muted" role="status">{online ? `Consultando el ${docKind}…` : `Sin conexión: escribe ${byHand}.`}</p>}
             {answer?.source === 'none' && <p className="muted">{answer.message}</p>}
-            {answer?.source === 'service' && (answer.address || answer.status) && <p className="muted">{answer.address && <>Dirección fiscal (referencia): {answer.address}<br /></>}{answer.status && <span className={/ACTIVO/i.test(answer.status) && !/NO HABIDO/i.test(answer.status) ? '' : 'warn-text'}>SUNAT: {answer.status}</span>}</p>}
+            {answer?.source === 'service' && answer.status && <p className="muted">{<span className={/ACTIVO/i.test(answer.status) && !/NO HABIDO/i.test(answer.status) ? '' : 'warn-text'}>SUNAT: {answer.status}</span>}</p>}
             {buyer.record && <p className="muted">Cliente registrado: si corriges sus datos aquí, se actualizan.</p>}
             {invoiceError && <p className="msg info" role="status">{invoiceError}</p>}
           </details>

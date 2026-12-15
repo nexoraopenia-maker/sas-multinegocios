@@ -1,10 +1,10 @@
 import { DOC_TYPE_LABELS, formatDocNumber } from '@/shared/fiscal-docs';
-import { readLogo, readPhones } from './admin';
+import { readAddresses, readLogo, readPhones } from './admin';
 import type { AttributeDef, AttributeValues } from '@/shared/attributes';
 import { DEFAULT_LABEL, type LabelFormat, type Snapshot, type SettingsDto } from '@/shared/snapshot';
 import { todayISO } from '@/shared/stock';
 import { need, needBranch, type Ctx } from '../context';
-import { withTenant, type Tx } from '../db';
+import { withTenant, type Tx, optional } from '../db';
 import { notFound, forbidden } from '../errors';
 import { expectedTotals } from './cash';
 import { loadSchedules } from './credit';
@@ -36,6 +36,7 @@ export async function buildSnapshot(ctx: Ctx, branchId: string, deviceKey: strin
   // Fuera de la transacción: si faltara la tabla del logo o del teléfono, la sincronización no debe fallar.
   const logo = await readLogo(ctx);
   const phones = await readPhones(ctx);
+  const addresses = await readAddresses(ctx);
   return withTenant(ctx.tenantId, async (tx) => {
     const tenantId = ctx.tenantId;
     const settings = await readSettings(tx, ctx);
@@ -75,7 +76,7 @@ export async function buildSnapshot(ctx: Ctx, branchId: string, deviceKey: strin
       lots: lots.map((l) => ({ id: l.id, variantId: l.variantId, code: l.code, expiresAt: day(l.expiresAt) })),
       balances: balances.map((b) => ({ branchId: b.branchId, variantId: b.variantId, lotId: b.lotKey || null, quantity: Number(b.quantity) })),
       receivables, restocked,
-      customers: customers.map((c) => ({ id: c.id, name: c.name, docNumber: c.docNumber, phone: c.phone, email: c.email, ...(creditOn ? { creditLimit: c.creditLimit === null ? null : Number(c.creditLimit) } : {}) })),
+      customers: customers.map((c) => ({ id: c.id, name: c.name, docNumber: c.docNumber, phone: c.phone, email: c.email, address: addresses[c.id] ?? '', ...(creditOn ? { creditLimit: c.creditLimit === null ? null : Number(c.creditLimit) } : {}) })),
       cashSession: cash ? { id: cash.id, branchId: cash.branchId, deviceKey: cash.deviceKey, userId: cash.userId, openedAt: cash.openedAt.toISOString(), openingAmount: Number(cash.openingAmount) } : null,
       transfers: transfers.map((t) => ({
         id: t.id, fromBranchId: t.fromBranchId, toBranchId: t.toBranchId, status: t.status, notes: t.notes, requestedAt: t.requestedAt.toISOString(),
@@ -153,6 +154,7 @@ export async function saleDetail(ctx: Ctx, id: string) {
     needBranch(ctx, s.branchId);
     if (!ctx.permissions.has('reports.view') && s.userId !== ctx.userId) throw forbidden('Solo puedes ver tus ventas');
     const customer = s.customerId ? await tx.customer.findFirst({ where: { tenantId: ctx.tenantId, id: s.customerId } }) : null;
+    const customerAddress = customer ? await optional(tx, async () => (await tx.customerAddress.findUnique({ where: { tenantId_customerId: { tenantId: ctx.tenantId, customerId: customer.id } } }))?.address ?? '', '') : '';
     const returns = await tx.saleReturn.findMany({ where: { tenantId: ctx.tenantId, saleId: id } });
     const vouchers = await tx.voucher.findMany({ where: { tenantId: ctx.tenantId, returnId: { in: returns.map((r) => r.id) } } });
     const names = await userNames(tx, ctx);
@@ -160,7 +162,7 @@ export async function saleDetail(ctx: Ctx, id: string) {
       fiscal: await saleFiscal(tx, ctx, id),
       id: s.id, branchId: s.branchId, series: s.series, number: s.number, status: s.status, voidReason: s.voidReason,
       subtotal: Number(s.subtotal), discount: Number(s.discount), total: Number(s.total), occurredAt: s.occurredAt.toISOString(), user: names.get(s.userId) ?? '',
-      customer: customer ? { name: customer.name, docNumber: customer.docNumber, phone: customer.phone, email: customer.email } : null,
+      customer: customer ? { name: customer.name, docNumber: customer.docNumber, phone: customer.phone, email: customer.email, address: customerAddress } : null,
       items: s.items.map((i) => ({ id: i.id, variantId: i.variantId, description: i.description, quantity: Number(i.quantity), unitPrice: Number(i.unitPrice), discount: Number(i.discount), total: Number(i.total), returnedQty: Number(i.returnedQty) })),
       payments: s.payments.map((p) => ({ method: p.method, amount: Number(p.amount), reference: p.reference })),
       returns: returns.map((r) => ({ id: r.id, total: Number(r.total), reason: r.reason, refundMethod: r.refundMethod, occurredAt: r.occurredAt.toISOString(), voucherCode: vouchers.find((v) => v.returnId === r.id)?.code ?? null })),

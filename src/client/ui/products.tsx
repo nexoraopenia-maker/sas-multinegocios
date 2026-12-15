@@ -1,22 +1,23 @@
 'use client';
 import { useMemo, useRef, useState } from 'react';
+import { brandText, codeTail, fold, lookalikeIds, matchRank, stockLevel, traitValues } from '@/shared/catalog-display';
 import { round3 } from '@/shared/money';
 import { cleanScan, looksLikeBarcode, matchCode } from '@/shared/scan';
 import { variantLabel, type ProductDto, type Snapshot, type VariantDto } from '@/shared/snapshot';
 import { useStore } from '../store';
 import { ScanButton, type ScanFeedback } from './Scanner';
 
-export interface Item { variant: VariantDto; product: ProductDto; label: string; search: string }
-
-const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+export interface Item { variant: VariantDto; product: ProductDto; label: string; search: string; /** Nombre de la categoría (también se busca por ella). */ category: string }
 
 export function buildItems(view: Snapshot): Item[] {
   const products = new Map(view.products.map((p) => [p.id, p]));
+  const categories = new Map(view.categories.map((c) => [c.id, c.name]));
   return view.variants.flatMap((variant) => {
     const product = products.get(variant.productId);
     if (!product) return [];
     const label = variantLabel(product, variant);
-    return [{ variant, product, label, search: fold([label, product.brand, variant.sku, variant.barcode, ...Object.values(product.attributes ?? {})].join(' ')) }];
+    const category = categories.get(product.categoryId) ?? '';
+    return [{ variant, product, label, category, search: fold([label, product.brand, category, variant.sku, variant.barcode, ...Object.values(product.attributes ?? {})].join(' ')) }];
   });
 }
 
@@ -28,8 +29,28 @@ export function useItems() {
 }
 
 /** Marca visible (distingue artículos iguales) y datos propios del producto, p. ej. el vehículo compatible. */
-export const brandOf = (item: Item) => item.product.brand.trim() || 'Sin marca';
-export const detailOf = (item: Item) => Object.values(item.product.attributes ?? {}).join(' · ');
+export const brandOf = (item: Item) => brandText(item.product.brand);
+export const detailOf = (item: Item) => traitValues(item.product.attributes).join(' · ');
+/** Atributos de la variante (concentración, presentación, talla…), en el orden de la categoría. */
+export const traitsOf = (item: Item) => traitValues(item.variant.attributes);
+
+/** Nombre, marca y atributos de la variante: lo mínimo para distinguir un artículo de otro. */
+export function ItemTitle({ item }: { item: Item }) {
+  const brand = (item.product.brand ?? '').trim();
+  return (
+    <span className="item-title">
+      <b>{item.product.name}</b>
+      <span className={`tag brand-tag${brand ? '' : ' none'}`}>{brandOf(item)}</span>
+      {traitsOf(item).map((t, k) => <span key={k} className="chip">{t}</span>)}
+    </span>
+  );
+}
+
+/** Existencias con color: sin stock, bajo el mínimo o normal. */
+export function StockTag({ stock, min }: { stock: number; min: number }) {
+  const level = stockLevel(stock, min);
+  return <span className={`tag stock ${level === 'out' ? 'danger' : level === 'low' ? 'warn' : 'ok'}`}>{level === 'out' ? 'Sin stock' : level === 'low' ? `Bajo · ${stock}` : `Stock ${stock}`}</span>;
+}
 
 export const stockOf = (view: Snapshot, branchId: string, variantId: string) =>
   round3(view.balances.filter((b) => b.branchId === branchId && b.variantId === variantId).reduce((s, b) => s + b.quantity, 0));
@@ -38,6 +59,15 @@ export function findItems(items: Item[], query: string) {
   const words = fold(query).split(/\s+/).filter(Boolean);
   return items.filter((i) => words.every((w) => i.search.includes(w)));
 }
+
+/** Coincidencias que empiezan con lo escrito (por nombre o marca) primero; el resto conserva su orden. */
+export function rankItems(found: Item[], query: string) {
+  const words = fold(query).split(/\s+/).filter(Boolean);
+  return found.map((i, k) => ({ i, k, r: matchRank(words, i.product.name, i.product.brand) })).sort((a, b) => a.r - b.r || a.k - b.k).map((x) => x.i);
+}
+
+/** Máximo de filas que muestra el buscador antes de pedir una búsqueda más precisa. */
+export const MAX_RESULTS = 20;
 
 /** Coincidencia por código de barras o SKU (sin distinguir espacios ni mayúsculas; UPC-A = EAN-13 con 0). */
 export const matchItem = (items: Item[], code: string) => matchCode(items, code, (i) => i.variant);
@@ -54,7 +84,9 @@ export function ProductPicker({ onPick, onlyActive = true, autoFocus = false }: 
   const [query, setQuery] = useState('');
   const [missing, setMissing] = useState('');
   const pool = onlyActive ? items.filter((i) => i.variant.active && i.product.active) : items;
-  const results = query.trim() ? findItems(pool, query).slice(0, 12) : [];
+  const all = query.trim() ? rankItems(findItems(pool, query), query) : [];
+  const results = all.slice(0, MAX_RESULTS);
+  const similar = lookalikeIds(results.map((i) => ({ id: i.variant.id, name: i.product.name, brand: i.product.brand, traits: traitsOf(i) })));
 
   const input = useRef<HTMLInputElement>(null);
   const pick = (item: Item) => { onPick(item); setQuery(''); setMissing(''); };
@@ -94,20 +126,26 @@ export function ProductPicker({ onPick, onlyActive = true, autoFocus = false }: 
       </div>
       {missing && <p className="msg error">{missing}</p>}
       {results.length > 0 && view && (
-        <ul className="results">
-          {results.map((i) => (
-            <li key={i.variant.id}>
-              <button type="button" onClick={() => pick(i)}>
-                <span>
-                  <b>{i.label}</b>
-                  <small><span className="tag brand-tag">{brandOf(i)}</span> SKU {i.variant.sku}</small>
-                  {detailOf(i) && <small>{detailOf(i)}</small>}
-                </span>
-                <span className="end">{can('prices.view') && <b>S/ {i.variant.price.toFixed(2)}</b>}<small>Stock: {stockOf(view, branchId, i.variant.id)}</small></span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        <>
+          <ul className="results">
+            {results.map((i) => {
+              const stock = stockOf(view, branchId, i.variant.id);
+              return (
+                <li key={i.variant.id}>
+                  <button type="button" onClick={() => pick(i)}>
+                    <span className="res-main">
+                      <ItemTitle item={i} />
+                      <small>SKU {i.variant.sku}{i.category ? ` · ${i.category}` : ''}{similar.has(i.variant.id) ? ` · Cód. ${codeTail(i.variant.barcode)}` : ''}</small>
+                      {detailOf(i) && <small>{detailOf(i)}</small>}
+                    </span>
+                    <span className="end">{can('prices.view') && <b>S/ {i.variant.price.toFixed(2)}</b>}<StockTag stock={stock} min={i.variant.minStock} /></span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          {all.length > results.length && <p className="muted">Mostrando {results.length} de {all.length}: escribe la marca o la presentación para afinar.</p>}
+        </>
       )}
     </div>
   );

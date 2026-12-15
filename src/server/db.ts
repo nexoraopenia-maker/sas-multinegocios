@@ -53,6 +53,23 @@ export function withPlatform<T>(fn: (tx: Tx) => Promise<T>, opts?: TxOptions) {
   return run('app.platform', 'on', fn, opts);
 }
 
+/**
+ * Ejecuta un paso accesorio (p. ej. guardar o leer la dirección de un cliente) sin poner en riesgo la transacción:
+ * si falla —por ejemplo porque aún no se aplicó su migración— se deshace solo ese paso y se devuelve `fallback`.
+ */
+export async function optional<T>(tx: Tx, step: () => Promise<T>, fallback: T): Promise<T> {
+  await tx.$executeRawUnsafe('SAVEPOINT optional_step');
+  try {
+    const result = await step();
+    await tx.$executeRawUnsafe('RELEASE SAVEPOINT optional_step');
+    return result;
+  } catch (e) {
+    await tx.$executeRawUnsafe('ROLLBACK TO SAVEPOINT optional_step');
+    console.error('Paso opcional omitido:', e instanceof Error ? e.message.split('\n')[0] : e);
+    return fallback;
+  }
+}
+
 /** Bloqueo asesor hasta el fin de la transacción, para serializar operaciones concurrentes. */
 export async function lock(tx: Tx, key: string) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;

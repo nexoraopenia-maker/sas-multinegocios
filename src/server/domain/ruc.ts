@@ -147,7 +147,10 @@ export async function lookupDocument(ctx: Ctx, number: string): Promise<LookupIn
   const empty = { docNumber: number, name: '', phone: '', email: '', address: '', status: '' };
 
   const customer = await withTenant(ctx.tenantId, (tx) => tx.customer.findFirst({ where: { tenantId: ctx.tenantId, docNumber: number }, orderBy: { createdAt: 'desc' } }));
-  if (customer) return { ...empty, source: 'customer', id: customer.id, name: customer.name, phone: customer.phone, email: customer.email, message: '' };
+  if (customer) {
+    const address = await withTenant(ctx.tenantId, (tx) => tx.customerAddress.findUnique({ where: { tenantId_customerId: { tenantId: ctx.tenantId, customerId: customer.id } } })).then((a) => a?.address ?? '', () => '');
+    return { ...empty, source: 'customer', id: customer.id, name: customer.name, phone: customer.phone, email: customer.email, address, message: '' };
+  }
 
   const none = (message: string): LookupInfo => ({ ...empty, source: 'none', message });
   const known = cache.get(`${kind}:${number}`);

@@ -5,6 +5,7 @@ import { useStore } from '@/client/store';
 import { Field, Notice, useAction } from '@/client/ui/kit';
 import { ScanButton } from '@/client/ui/Scanner';
 import { defaultCategory, type AttributeDef } from '@/shared/attributes';
+import { fold } from '@/shared/catalog-display';
 import { matchCode } from '@/shared/scan';
 import type { Snapshot } from '@/shared/snapshot';
 
@@ -43,6 +44,10 @@ export function ProductForm({ id, view, onSaved, onDeleted }: { id: string | nul
   const category = view.categories.find((c) => c.id === form.categoryId);
   const productDefs = category?.attributes.filter((a) => !a.perVariant) ?? [];
   const variantDefs = category?.attributes.filter((a) => a.perVariant) ?? [];
+  // Marcas ya usadas: se sugieren al escribir para no repetirlas con otra grafía («Dior» / «dior»).
+  const brands = [...new Map(view.products.map((p) => [fold(p.brand), p.brand.trim()] as const).filter(([k]) => k)).values()].sort((a, b) => a.localeCompare(b));
+  // Aviso (no bloquea): ya hay un producto con el mismo nombre y marca; quizá solo falta añadirle una variante.
+  const sameName = !id && form.name.trim() ? view.products.find((p) => fold(p.name) === fold(form.name) && fold(p.brand) === fold(form.brand)) : undefined;
   const patch = (i: number, p: Partial<VariantForm>) => setVariants((old) => old.map((v, j) => (j === i ? { ...v, ...p } : v)));
   const pick = (values: Values, defs: AttributeDef[]) => Object.fromEntries(defs.map((d) => [d.key, values[d.key] ?? '']).filter(([, v]) => v !== ''));
 
@@ -88,19 +93,21 @@ export function ProductForm({ id, view, onSaved, onDeleted }: { id: string | nul
     <>
       {!online && <p className="msg info">Crear, editar o eliminar productos requiere conexión.</p>}
       <form className="stack" onSubmit={(e) => { e.preventDefault(); void save(); }}>
-        <div className="card grid3">
+        <div className="card grid3 top">
           <Field label="Categoría"><select value={form.categoryId} onChange={(e) => { const c = view.categories.find((x) => x.id === e.target.value); setForm({ ...form, categoryId: e.target.value, tracksExpiry: c?.tracksExpiry ?? false }); }}>{view.categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
           <Field label="Nombre *"><input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
-          <Field label="Marca"><input value={form.brand} onChange={(e) => setForm({ ...form, brand: e.target.value })} /></Field>
+          <Field label="Marca"><input list="product-brands" maxLength={80} value={form.brand} onChange={(e) => setForm({ ...form, brand: e.target.value })} /></Field>
+          <datalist id="product-brands">{brands.map((b) => <option key={b} value={b} />)}</datalist>
           {productDefs.map((d) => <AttributeInput key={d.key} def={d} value={form.attributes[d.key] ?? ''} onChange={(v) => setForm({ ...form, attributes: { ...form.attributes, [d.key]: v } })} />)}
           <Field label="Descripción"><input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></Field>
           <label className="check"><input type="checkbox" checked={form.tracksExpiry} onChange={(e) => setForm({ ...form, tracksExpiry: e.target.checked })} /> Controla fecha de vencimiento</label>
           <label className="check"><input type="checkbox" checked={form.active} onChange={(e) => setForm({ ...form, active: e.target.checked })} /> Activo</label>
         </div>
+        {sameName && <p className="msg info" role="status">Ya existe «{sameName.name}»{sameName.brand.trim() ? ` de ${sameName.brand.trim()}` : ''}. Si es otra presentación o concentración, edítalo y agrega una variante en lugar de crear un producto repetido.</p>}
         <h2>Variantes</h2>
         {variants.map((v, i) => (
           <div className="card stack" key={v.id ?? `n${i}`}>
-            <div className="grid3">
+            <div className="grid3 top">
               {variantDefs.map((d) => <AttributeInput key={d.key} def={d} value={v.attributes[d.key] ?? ''} onChange={(x) => patch(i, { attributes: { ...v.attributes, [d.key]: x } })} />)}
               <Field label="Precio de venta *"><input required inputMode="decimal" readOnly={!!v.id && !can('prices.manage')} value={v.price} onChange={(e) => patch(i, { price: e.target.value })} /></Field>
               {user.features.modules.wholesale && <>

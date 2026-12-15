@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useStore } from '@/client/store';
 import { Empty, Modal, Notice, Page, useQueryParam } from '@/client/ui/kit';
 import { ProductForm } from '@/client/ui/ProductForm';
-import { findItems, matchItem, stockOf, useItems } from '@/client/ui/products';
+import { findItems, ItemTitle, matchItem, rankItems, stockOf, useItems } from '@/client/ui/products';
 import { ScanButton } from '@/client/ui/Scanner';
 import { availableFilters, filterVariants, isStockFilter, STOCK_FILTERS, type StockFilter } from '@/shared/inventory-filters';
 import { money } from '@/shared/money';
@@ -29,7 +29,7 @@ export default function Inventory() {
   const matching = useMemo(() => filterVariants(s, branchId, applied, alertSwitches(user.features, s.settings)), [s, branchId, applied, user.features]);
   // Un código o SKU exacto muestra solo ese producto; lo demás es búsqueda por palabras.
   const exact = matchItem(items, query);
-  const found = exact.kind === 'barcode' || exact.kind === 'sku' ? [exact.item] : exact.kind === 'ambiguous' ? exact.items : findItems(items, query);
+  const found = exact.kind === 'barcode' || exact.kind === 'sku' ? [exact.item] : exact.kind === 'ambiguous' ? exact.items : rankItems(findItems(items, query), query);
   const scan = (code: string) => {
     setQuery(code);
     const m = matchItem(items, code);
@@ -44,7 +44,7 @@ export default function Inventory() {
     </>)}>
       {done && <Notice message={{ kind: 'ok', text: done }} />}
       <div className="row nowrap">
-        <input type="search" className="grow" placeholder="Buscar por nombre, SKU, código, talla…" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Buscar" />
+        <input type="search" className="grow" placeholder="Buscar por nombre, marca, SKU, código, presentación…" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Buscar" />
         <ScanButton onCode={scan} onSearch={setQuery} />
         <select value={category} onChange={(e) => setCategory(e.target.value)} aria-label="Categoría"><option value="">Todas</option>{s.categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
       </div>
@@ -60,7 +60,7 @@ export default function Inventory() {
           const exp = i.product.tracksExpiry ? nextExpiry(s.lots, s.balances, branchId, i.variant.id) : null;
           return (
             <tr key={i.variant.id} className={i.variant.active && i.product.active ? '' : 'dim'}>
-              <td>{i.label}<small>{s.categories.find((c) => c.id === i.product.categoryId)?.name}{!i.product.active || !i.variant.active ? ' · inactivo' : ''}</small>
+              <td><ItemTitle item={i} /><small>{i.category}{!i.product.active || !i.variant.active ? ' · inactivo' : ''}</small>
                 {exp && (exp.days < 0 ? <span className="tag danger">Vencido {exp.expiresAt}</span> : switches.expiring && exp.days <= switches.daysAhead ? <span className="tag warn">Vence en {exp.days} d ({exp.expiresAt})</span> : <small>Vence {exp.expiresAt}</small>)}</td>
               <td>{i.variant.sku}<small><a href={`/app/kardex?v=${i.variant.id}`}>{i.variant.barcode}</a></small></td>
               {can('prices.view') && <td className="num">{money(i.variant.price)}{i.variant.wholesalePrice != null && <small>Mayor {money(i.variant.wholesalePrice)} desde {i.variant.wholesaleMinQty ?? 1}</small>}</td>}
