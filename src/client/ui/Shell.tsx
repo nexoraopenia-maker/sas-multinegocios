@@ -94,7 +94,7 @@ function Frame({ children }: { children: ReactNode }) {
     const sw = alertSwitches(user.features, view.settings);
     if (!sw.expired && !sw.expiring) return 0;
     const a = computeAlerts({
-      variants: buildItems(view).filter((i) => i.product.tracksExpiry).map((i) => ({ id: i.variant.id, label: i.label, sku: i.variant.sku, minStock: 0, tracksExpiry: true, active: i.variant.active && i.product.active })),
+      variants: buildItems(view).filter((i) => i.product.tracksExpiry).map((i) => ({ id: i.variant.id, label: i.label, sku: i.variant.sku, minStock: 0, tracksExpiry: true, active: i.variant.active && i.product.active, expiryDays: view.expiryAlerts?.[i.product.id] })),
       balances: view.balances, lots: view.lots, branchIds: [branchId], switches: { ...sw, lowStock: false },
     });
     return a.expired.length + a.expiring.length;

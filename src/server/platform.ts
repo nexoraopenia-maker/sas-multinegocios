@@ -124,7 +124,7 @@ export async function setAccountStatus(actor: AuthInfo, tenantId: string, status
 const BACKUP_MODELS = [
   'tenantSettings', 'counter', 'branch', 'userBranch', 'category', 'product', 'variant', 'priceHistory', 'lot', 'stockMovement', 'stockBalance',
   'customer', 'device', 'syncOperation', 'cashSession', 'cashMovement', 'sale', 'saleItem', 'payment', 'saleReturn', 'voucher', 'transfer',
-  'transferItem', 'adjustment', 'purchaseDocument', 'purchaseScan', 'supervisorNotice', 'electronicDocument', 'electronicBatch', 'electronicBatchLine', 'businessLogo', 'contactPhone', 'customerAddress', 'receivable', 'receivableInstallment', 'importOrder', 'importOrderItem', 'restockLog', 'wholesalePriceHistory',
+  'transferItem', 'adjustment', 'purchaseDocument', 'purchaseScan', 'supervisorNotice', 'electronicDocument', 'electronicBatch', 'electronicBatchLine', 'businessLogo', 'contactPhone', 'customerAddress', 'productExpiryAlert', 'receivable', 'receivableInstallment', 'importOrder', 'importOrderItem', 'restockLog', 'wholesalePriceHistory',
 ] as const;
 
 /** Respaldo completo del negocio (sin contraseñas ni secretos de SUNAT), comprimido y guardado en la plataforma. */

@@ -24,7 +24,7 @@ export function filterVariants(view: Snapshot, branchId: string, filter: StockFi
   const alerts = computeAlerts({
     variants: view.variants.flatMap((v) => {
       const p = products.get(v.productId);
-      return p ? [{ id: v.id, label: variantLabel(p, v), sku: v.sku, minStock: v.minStock, tracksExpiry: p.tracksExpiry, active: v.active && p.active }] : [];
+      return p ? [{ id: v.id, label: variantLabel(p, v), sku: v.sku, minStock: v.minStock, tracksExpiry: p.tracksExpiry, active: v.active && p.active, expiryDays: view.expiryAlerts?.[p.id] }] : [];
     }),
     balances: view.balances, lots: view.lots, branchIds: [branchId], switches, today,
   });

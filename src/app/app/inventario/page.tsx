@@ -7,7 +7,7 @@ import { findItems, ItemTitle, matchItem, rankItems, stockOf, useItems } from '@
 import { ScanButton } from '@/client/ui/Scanner';
 import { availableFilters, filterVariants, isStockFilter, STOCK_FILTERS, type StockFilter } from '@/shared/inventory-filters';
 import { money } from '@/shared/money';
-import { alertSwitches } from '@/shared/snapshot';
+import { alertSwitches, expiryDaysFor } from '@/shared/snapshot';
 import { nextExpiry } from '@/shared/stock';
 
 export default function Inventory() {
@@ -61,7 +61,7 @@ export default function Inventory() {
           return (
             <tr key={i.variant.id} className={i.variant.active && i.product.active ? '' : 'dim'}>
               <td><ItemTitle item={i} /><small>{i.category}{!i.product.active || !i.variant.active ? ' · inactivo' : ''}</small>
-                {exp && (exp.days < 0 ? <span className="tag danger">Vencido {exp.expiresAt}</span> : switches.expiring && exp.days <= switches.daysAhead ? <span className="tag warn">Vence en {exp.days} d ({exp.expiresAt})</span> : <small>Vence {exp.expiresAt}</small>)}</td>
+                {exp && (exp.days < 0 ? <span className="tag danger">Vencido {exp.expiresAt}</span> : switches.expiring && exp.days <= expiryDaysFor(s, i.product.id) ? <span className="tag warn">Vence en {exp.days} d ({exp.expiresAt})</span> : <small>Vence {exp.expiresAt}</small>)}</td>
               <td>{i.variant.sku}<small><a href={`/app/kardex?v=${i.variant.id}`}>{i.variant.barcode}</a></small></td>
               {can('prices.view') && <td className="num">{money(i.variant.price)}{i.variant.wholesalePrice != null && <small>Mayor {money(i.variant.wholesalePrice)} desde {i.variant.wholesaleMinQty ?? 1}</small>}</td>}
               <td className={`num ${i.variant.minStock > 0 && here <= i.variant.minStock ? 'warn-text' : ''}`}><b>{here}</b></td>

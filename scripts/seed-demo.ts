@@ -29,7 +29,7 @@ interface DemoVariant {
   /** Segundo lote, para probar la venta por orden de vencimiento (FEFO). */
   extraLot?: { expiresIn: number; stock: number };
 }
-interface DemoProduct { category: string; name: string; /** Marca del producto (por defecto «Demo»). */ brand?: string; attributes?: AttributeValues; variants: DemoVariant[] }
+interface DemoProduct { category: string; name: string; /** Marca del producto (por defecto «Demo»). */ brand?: string; attributes?: AttributeValues; /** Días de aviso propios (si no, los del negocio). */ expiryAlertDays?: number; variants: DemoVariant[] }
 
 const PRODUCTS: DemoProduct[] = [
   { category: 'Ropa', name: 'Polo básico de algodón', attributes: { material: 'Algodón' }, variants: [
@@ -93,6 +93,12 @@ const PRODUCTS: DemoProduct[] = [
   { category: 'Perfumes', name: 'Bare Vanilla', brand: "Victoria's Secret", attributes: { genero: 'Mujer', familia_olfativa: 'Gourmand' }, variants: [
     { sku: 'DEMO-PER-BAR-MIST250', attributes: { concentracion: 'Body Mist', presentacion: '250 ml' }, price: 79, cost: 45, stock: 12, min: 4 },
   ] },
+  // Cuidado personal con vencimiento y aviso propio de 60 días: el lote de 375 ml (vence en 45 días) ya figura «por vencer»,
+  // aunque el negocio avise con 30. Sirve para probar el aviso por producto.
+  { category: 'Cuidado capilar', name: 'Shampoo anticaspa', brand: 'Head & Shoulders', attributes: { tipo_cabello: 'Todo tipo' }, expiryAlertDays: 60, variants: [
+    { sku: 'DEMO-HYS-375', attributes: { presentacion: '375 ml' }, price: 24.9, cost: 16, stock: 18, min: 6, expiresIn: 45 },
+    { sku: 'DEMO-HYS-700', attributes: { presentacion: '700 ml' }, price: 39.9, cost: 27, stock: 10, min: 4, expiresIn: 400 },
+  ] },
 ];
 
 /** SuperAdmin que figura como autor del alta en la auditoría. Debe haber cambiado su contraseña inicial. */
@@ -155,7 +161,7 @@ export async function seedDemo(options: { email?: string; password?: string } = 
   };
 
   const categoryIds = new Map(existing.map((c) => [c.name, c.id]));
-  const templates = [...categoryTemplates('mixta'), ...categoryTemplates('zapatillas'), ...categoryTemplates('joyeria'), ...categoryTemplates('perfumeria')];
+  const templates = [...categoryTemplates('mixta'), ...categoryTemplates('zapatillas'), ...categoryTemplates('joyeria'), ...categoryTemplates('perfumeria'), ...categoryTemplates('cuidado_personal')];
   for (const name of new Set(PRODUCTS.map((p) => p.category))) {
     if (categoryIds.has(name)) continue;
     const template = templates.find((t) => t.name === name)!;
@@ -173,6 +179,7 @@ export async function seedDemo(options: { email?: string; password?: string } = 
       await saveProductTx(tx, ctx, productInput.parse({
         categoryId: categoryIds.get(p.category), name: p.name, brand: p.brand ?? 'Demo', description: 'Producto de ejemplo',
         tracksExpiry, attributes: p.attributes ?? {}, branchId: branch.id,
+        ...(p.expiryAlertDays ? { expiryAlertDays: p.expiryAlertDays } : {}),
         variants: p.variants.map((v) => ({
           sku: v.sku, attributes: v.attributes ?? {}, price: v.price, cost: v.cost, minStock: v.min ?? 0, initialStock: v.stock,
           ...(v.expiresIn !== undefined ? { expiresAt: date(v.expiresIn), lotCode: 'DEMO-L1' } : {}),

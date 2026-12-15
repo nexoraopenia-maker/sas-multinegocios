@@ -52,6 +52,8 @@ export interface Snapshot {
   logo?: string;
   /** Teléfonos para los comprobantes por sucursal; la clave '' es el del negocio. */
   phones?: Record<string, string>;
+  /** Días de aviso de vencimiento propios de un producto (por id); sin entrada = `settings.expiryDaysAhead`. */
+  expiryAlerts?: Record<string, number>;
   branches: BranchDto[]; categories: CategoryDto[];
   products: ProductDto[]; variants: VariantDto[]; lots: LotDto[]; balances: BalanceDto[]; customers: CustomerDto[];
   /** Cuentas por cobrar abiertas (solo con el módulo de crédito y permiso de cobro). */
@@ -66,6 +68,11 @@ export interface Snapshot {
 export function variantLabel(product: { name: string }, variant: { attributes: AttributeValues }): string {
   const parts = Object.values(variant.attributes ?? {}).join(' / ');
   return parts ? `${product.name} · ${parts}` : product.name;
+}
+
+/** Días de anticipación de un producto: el suyo, si lo fijó, o el del negocio. */
+export function expiryDaysFor(view: { settings: { expiryDaysAhead: number }; expiryAlerts?: Record<string, number> }, productId: string): number {
+  return view.expiryAlerts?.[productId] ?? view.settings.expiryDaysAhead;
 }
 
 export function alertSwitches(features: Features, s: SettingsDto) {

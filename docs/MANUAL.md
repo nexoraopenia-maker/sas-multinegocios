@@ -161,3 +161,10 @@ Un equipo sin conexión se entera de una suspensión la próxima vez que se cone
 - **Cuenta existente:** en su ficha, «Rubro y giro». Puedes agregar las categorías que falten, **reemplazar** (elimina las categorías sin productos que no son del rubro nuevo; nunca las que tienen productos) y aplicar los días de aviso recomendados.
 - **Venta por peso:** en pollería, panadería y similares, el producto trae «Venta: Por kg»; en el POS se pide el peso en kg (pasos de 0,1) y el precio es por kg.
 - **Vencimientos:** en Configuración elige con cuántos días de anticipación avisar (3, 7, 15, 30, 60 o 90). Verás los días restantes en Inicio, un contador en el menú, y una advertencia en el buscador y en la línea del POS si el producto está por vencer o vencido (no bloquea la venta).
+
+### Fecha, lote y aviso de vencimiento en el producto
+1. En **Inventario → Nuevo producto** marca «Controla fecha de vencimiento» (ya viene marcado en categorías como Cuidado capilar).
+2. Elige **«Avisar antes de vencer»**: «Como el negocio» (lo de Configuración) o 3, 7, 15, 30, 60 o 90 días solo para ese producto.
+3. En cada variante nueva indica **Vence** y, si quieres, **Lote**, junto con el **stock inicial**. Sin stock inicial déjalos vacíos: el sistema avisa si los llenas sin cantidad.
+4. Al editar el producto ves sus lotes con existencias. Para agregar stock con otra fecha usa **Ingreso**.
+5. El aviso aparece en Inicio (vencidos / por vencer), Inventario y Vender, también sin conexión.

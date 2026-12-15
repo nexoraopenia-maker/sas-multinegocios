@@ -15,7 +15,7 @@ import { money, round2, round3, saleTotals } from '@/shared/money';
 import { PAYMENT_LABELS, type PaymentMethodT } from '@/shared/operations';
 import { creditAvailable, INSTALLMENT_DAYS, installmentAmount, MAX_INSTALLMENTS, overdueSummary } from '@/shared/credit';
 import { missingForWholesale, priceFor, wholesaleApplies, type PriceTier } from '@/shared/pricing';
-import { alertSwitches } from '@/shared/snapshot';
+import { alertSwitches, expiryDaysFor } from '@/shared/snapshot';
 import { addDays, allocateFefo, todayISO } from '@/shared/stock';
 
 interface Line { variantId: string; quantity: string; price: string; discount: string; lotId: string; /** El precio lo fijó una persona con permiso; no se recalcula por mayor/menor. */ manual?: boolean }
@@ -73,7 +73,7 @@ export default function Pos() {
     const item = byId.get(l.variantId);
     if (!item || !item.product.tracksExpiry || (!sw.expired && !sw.expiring)) return null;
     const date = l.lotId ? s.lots.find((x) => x.id === l.lotId)?.expiresAt ?? null : expiryOf(s, branchId, item);
-    const notice = expiryNotice(date, todayISO(), sw.daysAhead);
+    const notice = expiryNotice(date, todayISO(), expiryDaysFor(s, item.product.id));
     return notice && (notice.level === 'expired' ? sw.expired : sw.expiring) ? { ...notice, date } : null;
   };
   const expiryWarnings = cart.map(expiryOfLine).filter((x) => x !== null);

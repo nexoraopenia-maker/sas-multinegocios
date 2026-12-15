@@ -77,6 +77,11 @@ export const readAddresses = (ctx: Ctx): Promise<Record<string, string>> =>
   withTenant(ctx.tenantId, async (tx) => Object.fromEntries((await tx.customerAddress.findMany({ where: { tenantId: ctx.tenantId } })).map((a) => [a.customerId, a.address])))
     .catch(() => ({}));
 
+/** Días de aviso de vencimiento propios de cada producto, por id. Sin la migración devuelve {}. */
+export const readExpiryAlerts = (ctx: Ctx): Promise<Record<string, number>> =>
+  withTenant(ctx.tenantId, async (tx) => Object.fromEntries((await tx.productExpiryAlert.findMany({ where: { tenantId: ctx.tenantId } })).map((a) => [a.productId, a.days])))
+    .catch(() => ({}));
+
 /** Guarda o quita ('') el teléfono del negocio o de una sucursal. */
 export async function savePhone(ctx: Ctx, input: z.infer<typeof phoneInput>) {
   need(ctx, 'settings.manage');

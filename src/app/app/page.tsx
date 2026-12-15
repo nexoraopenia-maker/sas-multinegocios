@@ -5,7 +5,7 @@ import { Dashboard } from '@/client/ui/Dashboard';
 import { Empty, Page } from '@/client/ui/kit';
 import { buildItems, ExpiryTag } from '@/client/ui/products';
 import { computeAlerts } from '@/shared/alerts';
-import { alertSwitches } from '@/shared/snapshot';
+import { alertSwitches, expiryDaysFor } from '@/shared/snapshot';
 
 type Tab = 'expired' | 'expiring' | 'lowStock';
 const INVENTORY_FILTER: Record<Tab, string> = { expired: 'expired', expiring: 'expiring', lowStock: 'low' };
@@ -21,14 +21,19 @@ export default function Home() {
 
   // Las alertas se calculan en el dispositivo, también sin conexión.
   const alerts = useMemo(() => computeAlerts({
-    variants: buildItems(s).map((i) => ({ id: i.variant.id, label: i.label, sku: i.variant.sku, minStock: i.variant.minStock, tracksExpiry: i.product.tracksExpiry, active: i.variant.active && i.product.active })),
+    variants: buildItems(s).map((i) => ({ id: i.variant.id, label: i.label, sku: i.variant.sku, minStock: i.variant.minStock, tracksExpiry: i.product.tracksExpiry, active: i.variant.active && i.product.active, expiryDays: s.expiryAlerts?.[i.product.id] })),
     balances: s.balances, lots: s.lots, branchIds: all ? user.branchIds : [branchId], switches,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [s, all, branchId, user.branchIds, switches.expired, switches.expiring, switches.lowStock, switches.daysAhead]);
 
+  // Días de aviso de cada variante: los de su producto o, si no los fijó, los del negocio.
+  const productOf = useMemo(() => new Map(s.variants.map((v) => [v.id, v.productId])), [s.variants]);
+  const daysOf = (variantId: string) => expiryDaysFor(s, productOf.get(variantId) ?? '');
+  const ownDays = Object.keys(s.expiryAlerts ?? {}).length > 0;
+
   const cards: { key: Tab; title: string; tone: string; enabled: boolean }[] = [
     { key: 'expired', title: 'Productos vencidos', tone: 'danger', enabled: switches.expired },
-    { key: 'expiring', title: `Por vencer (${switches.daysAhead} días)`, tone: 'warn', enabled: switches.expiring },
+    { key: 'expiring', title: `Por vencer (${switches.daysAhead} días${ownDays ? ' o su aviso propio' : ''})`, tone: 'warn', enabled: switches.expiring },
     { key: 'lowStock', title: 'Bajo stock', tone: 'info', enabled: switches.lowStock },
   ];
   const visible = can('alerts.view') ? cards.filter((c) => c.enabled) : [];
@@ -70,7 +75,7 @@ export default function Home() {
               </table>
             ) : (
               <table><thead><tr><th>Producto</th><th>Lote</th><th>Vence</th><th>Sucursal</th><th className="num">Cantidad</th></tr></thead>
-                <tbody>{alerts[tab].map((a) => <tr key={a.branchId + a.variantId + a.lotCode}><td><a href={`/app/kardex?v=${a.variantId}`}>{a.label}</a><small>{a.sku}</small></td><td>{a.lotCode}</td><td>{a.expiresAt} <ExpiryTag expiresAt={a.expiresAt} daysAhead={switches.daysAhead} /></td><td>{branch(a.branchId)}</td><td className="num">{a.quantity}</td></tr>)}</tbody>
+                <tbody>{alerts[tab].map((a) => <tr key={a.branchId + a.variantId + a.lotCode}><td><a href={`/app/kardex?v=${a.variantId}`}>{a.label}</a><small>{a.sku}</small></td><td>{a.lotCode}</td><td>{a.expiresAt} <ExpiryTag expiresAt={a.expiresAt} daysAhead={daysOf(a.variantId)} /></td><td>{branch(a.branchId)}</td><td className="num">{a.quantity}</td></tr>)}</tbody>
               </table>
             )}
             {!alerts[tab].length && <Empty>Sin productos en esta alerta.</Empty>}

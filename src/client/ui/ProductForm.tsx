@@ -5,8 +5,9 @@ import { useStore } from '@/client/store';
 import { Field, Notice, useAction } from '@/client/ui/kit';
 import { ScanButton } from '@/client/ui/Scanner';
 import { attributeDefaults, defaultCategory, type AttributeDef } from '@/shared/attributes';
-import { fold } from '@/shared/catalog-display';
+import { EXPIRY_DAY_PRESETS, fold } from '@/shared/catalog-display';
 import { matchCode } from '@/shared/scan';
+import { nextExpiry } from '@/shared/stock';
 import type { Snapshot } from '@/shared/snapshot';
 
 type Values = Record<string, string>;
@@ -14,6 +15,22 @@ interface VariantForm { id?: string; sku: string; barcode: string; attributes: V
 const empty = (): VariantForm => ({ sku: '', barcode: '', attributes: {}, price: '', wholesalePrice: '', wholesaleMinQty: '', cost: '', minStock: '0', active: true, initialStock: '', expiresAt: '', lotCode: '' });
 const n = (v: string) => Number(v.replace(',', '.'));
 const text = (a: Record<string, string | number>) => Object.fromEntries(Object.entries(a).map(([k, v]) => [k, String(v)]));
+
+/** Lotes con existencias de una variante ya guardada (solo lectura): nuevos lotes se registran en Ingreso. */
+function ExistingLots({ view, branchId, variantId }: { view: Snapshot; branchId: string; variantId: string }) {
+  const rows = view.balances.filter((b) => b.branchId === branchId && b.variantId === variantId && b.lotId && b.quantity > 0)
+    .map((b) => ({ lot: view.lots.find((l) => l.id === b.lotId), quantity: b.quantity })).filter((r) => r.lot);
+  const next = nextExpiry(view.lots, view.balances, branchId, variantId);
+  return (
+    <div className="field">
+      <span>Lotes en esta sucursal</span>
+      <small>{rows.length
+        ? `${rows.map((r) => `${r.lot!.code}${r.lot!.expiresAt ? ` (vence ${r.lot!.expiresAt})` : ''}: ${r.quantity}`).join(' · ')}${next ? ` · Próximo: ${next.expiresAt}` : ''}`
+        : 'Sin lotes con existencias.'}</small>
+      <small>Para agregar stock con otra fecha o lote usa Ingreso de mercadería.</small>
+    </div>
+  );
+}
 
 function AttributeInput({ def, value, onChange }: { def: AttributeDef; value: string; onChange: (v: string) => void }) {
   return (
@@ -35,6 +52,8 @@ export function ProductForm({ id, view, onSaved, onDeleted }: { id: string | nul
   const [form, setForm] = useState(() => ({
     categoryId: existing?.categoryId ?? defaultCategory(view.categories, user.businessType)?.id ?? '', name: existing?.name ?? '', brand: existing?.brand ?? '', description: existing?.description ?? '',
     tracksExpiry: existing?.tracksExpiry ?? defaultCategory(view.categories, user.businessType)?.tracksExpiry ?? false, active: existing?.active ?? true,
+    // '' = usa los días de aviso del negocio (Configuración); un número = aviso propio de este producto.
+    expiryAlertDays: existing && view.expiryAlerts?.[existing.id] ? String(view.expiryAlerts[existing.id]) : '',
     // Producto nuevo: los atributos que la categoría trae con valor inicial (p. ej. «Venta: Por kg»).
     attributes: existing ? text(existing.attributes ?? {}) : attributeDefaults(defaultCategory(view.categories, user.businessType)?.attributes ?? [], false),
   }));
@@ -66,9 +85,19 @@ export function ProductForm({ id, view, onSaved, onDeleted }: { id: string | nul
     return { ok: true, text: `Código ${code}` };
   };
 
+  const businessDays = view.settings.expiryDaysAhead;
+  const ownDays = form.expiryAlertDays === '' ? null : Number(form.expiryAlertDays);
+  const dayOptions = [...new Set<number>([...EXPIRY_DAY_PRESETS, ...(ownDays ? [ownDays] : [])])].sort((a, b) => a - b);
+
   const save = () => run(async () => {
+    // Una fecha o lote solo se guardan junto con el stock inicial: se avisa en lugar de descartarlos en silencio.
+    const orphan = form.tracksExpiry && variants.findIndex((v) => !v.id && n(v.initialStock || '0') <= 0 && (v.expiresAt || v.lotCode));
+    if (orphan !== false && orphan >= 0) throw new Error(`Variante ${orphan + 1}: la fecha de vencimiento y el lote van con el stock inicial. Indica la cantidad, o déjalos vacíos y registra el ingreso después.`);
+    const { expiryAlertDays: _days, ...product } = form;
     const r = await api<{ id: string }>('catalog/products', { body: {
-      ...form, id: id ?? undefined, branchId, attributes: pick(form.attributes, productDefs),
+      ...product, id: id ?? undefined,
+      // Ausente = no se toca; null = usar el valor del negocio.
+      ...(form.tracksExpiry || (id && view.expiryAlerts?.[id]) ? { expiryAlertDays: form.tracksExpiry ? ownDays : null } : {}), branchId, attributes: pick(form.attributes, productDefs),
       variants: variants.map((v) => ({
         id: v.id, sku: v.sku, barcode: v.barcode, attributes: pick(v.attributes, variantDefs), price: n(v.price),
         cost: v.cost === '' ? undefined : n(v.cost), minStock: n(v.minStock || '0'), active: v.active,
@@ -108,6 +137,14 @@ export function ProductForm({ id, view, onSaved, onDeleted }: { id: string | nul
           {productDefs.map((d) => <AttributeInput key={d.key} def={d} value={form.attributes[d.key] ?? ''} onChange={(v) => setForm({ ...form, attributes: { ...form.attributes, [d.key]: v } })} />)}
           <Field label="Descripción"><input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></Field>
           <label className="check"><input type="checkbox" checked={form.tracksExpiry} onChange={(e) => setForm({ ...form, tracksExpiry: e.target.checked })} /> Controla fecha de vencimiento</label>
+          {form.tracksExpiry && (
+            <Field label="Avisar antes de vencer" hint="Aparece en Inicio, Inventario y Vender">
+              <select value={form.expiryAlertDays} onChange={(e) => setForm({ ...form, expiryAlertDays: e.target.value })}>
+                <option value="">Como el negocio ({businessDays} días)</option>
+                {dayOptions.map((d) => <option key={d} value={d}>{d} días antes</option>)}
+              </select>
+            </Field>
+          )}
           <label className="check"><input type="checkbox" checked={form.active} onChange={(e) => setForm({ ...form, active: e.target.checked })} /> Activo</label>
         </div>
         {sameName && <p className="msg info" role="status">Ya existe «{sameName.name}»{sameName.brand.trim() ? ` de ${sameName.brand.trim()}` : ''}. Si es otra presentación o concentración, edítalo y agrega una variante en lugar de crear un producto repetido.</p>}
@@ -126,10 +163,11 @@ export function ProductForm({ id, view, onSaved, onDeleted }: { id: string | nul
               <Field label="SKU" hint="Vacío: se genera"><input value={v.sku} onChange={(e) => patch(i, { sku: e.target.value })} /></Field>
               <Field label="Código de barras / QR" hint="Vacío: se genera"><span className="row nowrap"><input className="grow" value={v.barcode} onChange={(e) => patch(i, { barcode: e.target.value })} /><ScanButton label="" manualLabel="Código de barras" onCode={(code) => scanBarcode(i, code)} /></span></Field>
               {!v.id && can('stock.in') && <Field label="Stock inicial (sucursal actual)"><input inputMode="decimal" value={v.initialStock} onChange={(e) => patch(i, { initialStock: e.target.value })} /></Field>}
-              {!v.id && form.tracksExpiry && n(v.initialStock) > 0 && <>
-                <Field label="Vence *"><input type="date" required value={v.expiresAt} onChange={(e) => patch(i, { expiresAt: e.target.value })} /></Field>
-                <Field label="Lote"><input value={v.lotCode} onChange={(e) => patch(i, { lotCode: e.target.value })} /></Field>
+              {!v.id && form.tracksExpiry && can('stock.in') && <>
+                <Field label={n(v.initialStock) > 0 ? 'Vence *' : 'Vence'} hint={n(v.initialStock) > 0 ? undefined : 'Obligatoria si indicas stock inicial'}><input type="date" required={n(v.initialStock) > 0} value={v.expiresAt} onChange={(e) => patch(i, { expiresAt: e.target.value })} /></Field>
+                <Field label="Lote" hint="Opcional"><input value={v.lotCode} maxLength={60} onChange={(e) => patch(i, { lotCode: e.target.value })} /></Field>
               </>}
+              {!!v.id && form.tracksExpiry && <ExistingLots view={view} branchId={branchId} variantId={v.id} />}
             </div>
             <div className="row between"><label className="check"><input type="checkbox" checked={v.active} onChange={(e) => patch(i, { active: e.target.checked })} /> Variante activa</label>
               {!v.id && variants.length > 1 && <button type="button" className="btn ghost" onClick={() => setVariants(variants.filter((_, j) => j !== i))}>Quitar</button>}</div>

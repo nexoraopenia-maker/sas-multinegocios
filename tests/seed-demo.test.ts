@@ -54,6 +54,25 @@ describe('cuenta de demostración', () => {
     expect(alerts.lowStock.map((a) => a.sku).sort()).toEqual(['DEMO-AGU-625', 'DEMO-CAS-M', 'DEMO-PER-ACQ-EDT100', 'DEMO-PER-GGI-EDP50', 'DEMO-ZAP-42']);
   });
 
+  it('incluye Head & Shoulders con vencimiento, lote y aviso propio de 60 días', async () => {
+    const snapshot = await buildSnapshot(ctx, first.branchId, randomUUID());
+    const product = snapshot.products.find((p) => p.brand === 'Head & Shoulders')!;
+    expect(product).toMatchObject({ name: 'Shampoo anticaspa', tracksExpiry: true });
+    expect(snapshot.categories.find((c) => c.id === product.categoryId)?.name).toBe('Cuidado capilar');
+    expect(snapshot.expiryAlerts?.[product.id]).toBe(60);
+    const variants = snapshot.variants.filter((v) => v.productId === product.id);
+    expect(variants.map((v) => v.sku).sort()).toEqual(['DEMO-HYS-375', 'DEMO-HYS-700']);
+    const alerts = computeAlerts({
+      variants: variants.map((v) => ({ id: v.id, label: variantLabel(product, v), sku: v.sku, minStock: v.minStock, tracksExpiry: true, active: true, expiryDays: snapshot.expiryAlerts?.[product.id] })),
+      balances: snapshot.balances, lots: snapshot.lots, branchIds: [first.branchId],
+      switches: { expired: true, expiring: true, lowStock: false, daysAhead: snapshot.settings.expiryDaysAhead },
+    });
+    // El negocio avisa con 30 días, pero este producto con 60: el lote de 375 ml (45 días) ya aparece «por vencer».
+    expect(snapshot.settings.expiryDaysAhead).toBe(30);
+    expect(alerts.expiring.map((a) => a.sku)).toEqual(['DEMO-HYS-375']);
+    expect(alerts.expired).toEqual([]);
+  });
+
   it('permite vender y descuenta el stock', async () => {
     const variant = await withTenant(first.tenantId, (tx) => tx.variant.findFirstOrThrow({ where: { sku: 'DEMO-POL-M' } }));
     const register = await makeRegister(ctx, first.branchId);

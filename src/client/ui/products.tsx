@@ -4,7 +4,7 @@ import { brandText, codeTail, expiryNotice, fold, lookalikeIds, matchRank, stock
 import { round3 } from '@/shared/money';
 import { nextExpiry, todayISO } from '@/shared/stock';
 import { cleanScan, looksLikeBarcode, matchCode } from '@/shared/scan';
-import { alertSwitches, variantLabel, type ProductDto, type Snapshot, type VariantDto } from '@/shared/snapshot';
+import { alertSwitches, expiryDaysFor, variantLabel, type ProductDto, type Snapshot, type VariantDto } from '@/shared/snapshot';
 import { useStore } from '../store';
 import { ScanButton, type ScanFeedback } from './Scanner';
 
@@ -146,7 +146,7 @@ export function ProductPicker({ onPick, onlyActive = true, autoFocus = false }: 
                   <button type="button" onClick={() => pick(i)}>
                     <span className="res-main">
                       <ItemTitle item={i} />
-                      <ExpiryTag expiresAt={expiryOf(view, branchId, i)} daysAhead={view.settings.expiryDaysAhead} show={{ expired: !!sw?.expired, soon: !!sw?.expiring }} />
+                      <ExpiryTag expiresAt={expiryOf(view, branchId, i)} daysAhead={expiryDaysFor(view, i.product.id)} show={{ expired: !!sw?.expired, soon: !!sw?.expiring }} />
                       <small>SKU {i.variant.sku}{i.category ? ` · ${i.category}` : ''}{similar.has(i.variant.id) ? ` · Cód. ${codeTail(i.variant.barcode)}` : ''}</small>
                       {detailOf(i) && <small>{detailOf(i)}</small>}
                     </span>

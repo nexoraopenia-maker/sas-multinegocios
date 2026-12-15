@@ -218,6 +218,15 @@ model CustomerAddress {
   @@id([tenantId, customerId])
 }
 
+/// Días de aviso de vencimiento propios de un producto (sin fila = el valor del negocio). Aparte para tolerar el despliegue sin migrar.
+model ProductExpiryAlert {
+  tenantId  String
+  productId String
+  days      Int
+
+  @@id([tenantId, productId])
+}
+
 model Counter {
   tenantId String
   key      String

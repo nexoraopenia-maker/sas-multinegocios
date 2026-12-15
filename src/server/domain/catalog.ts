@@ -3,7 +3,7 @@ import { attributeDefSchema, validateAttributes, type AttributeDef, offersOption
 import { internalBarcode, internalSku } from '@/shared/codes';
 import { audit } from '../audit';
 import { need, needBranch, needModule, type Ctx } from '../context';
-import { lock, withTenant, type Tx } from '../db';
+import { lock, optional, withTenant, type Tx } from '../db';
 import { AppError, conflict, notFound } from '../errors';
 import { addMovements } from './stock';
 
@@ -63,6 +63,8 @@ export const productInput = z.object({
   brand: z.string().trim().max(80).default(''),
   description: z.string().trim().max(1000).default(''),
   tracksExpiry: z.boolean().default(false),
+  /** Días de aviso propios de este producto (1–365). `null` = usar el valor del negocio; ausente = no se toca. Solo con control de vencimiento. */
+  expiryAlertDays: z.number().int().min(1).max(365).nullable().optional(),
   attributes: z.record(z.string(), z.union([z.string(), z.number()])).default({}),
   active: z.boolean().default(true),
   /** Sucursal donde se registra el stock inicial. */
@@ -85,6 +87,24 @@ async function freshCode(tx: Tx, tenantId: string, field: 'sku' | 'barcode', mak
     if (!reserved.has(code) && !(await tx.variant.findFirst({ where: { tenantId, [field]: code }, select: { id: true } }))) return code;
   }
   throw new AppError('No se pudo generar un código único');
+}
+
+/**
+ * Guarda los días de aviso propios del producto. Sin control de vencimiento no hay override (se quita el que hubiera).
+ * Va dentro de `optional`: si aún no se aplicó la migración, el producto se guarda igual con el valor del negocio.
+ */
+async function saveExpiryAlertDays(tx: Tx, ctx: Ctx, productId: string, input: ProductInput, wasTracking: boolean) {
+  const touched = input.expiryAlertDays !== undefined || (wasTracking && !input.tracksExpiry);
+  if (!touched) return;
+  const wants = input.tracksExpiry ? input.expiryAlertDays ?? null : null;
+  await optional(tx, async () => {
+    const key = { tenantId: ctx.tenantId, productId };
+    const current = (await tx.productExpiryAlert.findUnique({ where: { tenantId_productId: key } }))?.days ?? null;
+    if (current === wants) return;
+    if (wants === null) await tx.productExpiryAlert.deleteMany({ where: key });
+    else await tx.productExpiryAlert.upsert({ where: { tenantId_productId: key }, create: { ...key, days: wants }, update: { days: wants } });
+    await audit(tx, ctx, 'product.expiry_alert', 'Product', productId, { from: current, to: wants, name: input.name });
+  }, undefined);
 }
 
 export async function saveProductTx(tx: Tx, ctx: Ctx, input: ProductInput) {
@@ -111,6 +131,8 @@ export async function saveProductTx(tx: Tx, ctx: Ctx, input: ProductInput) {
   const product = existing
     ? await tx.product.update({ where: { id: existing.id }, data })
     : await tx.product.create({ data: { ...data, tenantId: ctx.tenantId } });
+
+  await saveExpiryAlertDays(tx, ctx, product.id, input, existing?.tracksExpiry ?? false);
 
   const reservedSku = new Set(input.variants.map((v) => v.sku).filter(Boolean));
   const reservedBar = new Set(input.variants.map((v) => v.barcode).filter(Boolean));
@@ -254,6 +276,7 @@ export async function deleteProduct(ctx: Ctx, productId: string) {
     await tx.lot.deleteMany({ where: { tenantId: ctx.tenantId, variantId: { in: ids } } });
     await tx.stockBalance.deleteMany({ where: { tenantId: ctx.tenantId, variantId: { in: ids } } });
     await tx.variant.deleteMany({ where: { tenantId: ctx.tenantId, id: { in: ids } } });
+    await optional(tx, () => tx.productExpiryAlert.deleteMany({ where: { tenantId: ctx.tenantId, productId: product.id } }), undefined);
     await tx.product.delete({ where: { id: product.id } });
     await audit(tx, ctx, 'product.delete', 'Product', product.id, {
       name: product.name, brand: product.brand, categoryId: product.categoryId, variants: product.variants.map((v) => ({ sku: v.sku, barcode: v.barcode, price: Number(v.price) })),

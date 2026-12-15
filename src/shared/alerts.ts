@@ -1,7 +1,7 @@
 import { addDays, todayISO } from './stock';
 import { round3 } from './money';
 
-export interface AlertVariant { id: string; label: string; sku: string; minStock: number; tracksExpiry: boolean; active: boolean }
+export interface AlertVariant { id: string; label: string; sku: string; minStock: number; tracksExpiry: boolean; active: boolean; /** Días de aviso propios del producto; ausente = `switches.daysAhead`. */ expiryDays?: number | null }
 export interface AlertBalance { branchId: string; variantId: string; lotId: string | null; quantity: number }
 export interface AlertLot { id: string; variantId: string; code: string; expiresAt: string | null }
 export interface AlertSwitches { expired: boolean; expiring: boolean; lowStock: boolean; daysAhead: number }
@@ -15,7 +15,8 @@ export function computeAlerts(input: {
   branchIds: string[]; switches: AlertSwitches; today?: string;
 }) {
   const today = input.today ?? todayISO();
-  const limit = addDays(today, input.switches.daysAhead);
+  const limitOf = new Map<number, string>();
+  const limitFor = (days: number) => limitOf.get(days) ?? (limitOf.set(days, addDays(today, days)), limitOf.get(days)!);
   const variants = new Map(input.variants.map((v) => [v.id, v]));
   const lots = new Map(input.lots.map((l) => [l.id, l]));
   const branches = new Set(input.branchIds);
@@ -33,7 +34,7 @@ export function computeAlerts(input: {
     if (!variant?.active || !variant.tracksExpiry || !lot?.expiresAt || b.quantity <= 0) continue;
     const row = { variantId: variant.id, label: variant.label, sku: variant.sku, branchId: b.branchId, lotCode: lot.code, expiresAt: lot.expiresAt, quantity: b.quantity };
     if (lot.expiresAt < today) { if (input.switches.expired) expired.push(row); }
-    else if (lot.expiresAt <= limit) { if (input.switches.expiring) expiring.push(row); }
+    else if (lot.expiresAt <= limitFor(variant.expiryDays ?? input.switches.daysAhead)) { if (input.switches.expiring) expiring.push(row); }
   }
 
   const lowStock: LowStockAlert[] = [];
