@@ -155,7 +155,7 @@ describe('rubro autopartes y vencimientos', () => {
     expect([offersOptionalExpiry('autopartes'), offersOptionalExpiry('zapatillas'), offersOptionalExpiry(undefined)]).toEqual([false, true, true]);
     expect(toSessionUser(await authenticate(parts.adminAuth.token)).businessType).toBe('autopartes');
     // Volver a aplicar el rubro no duplica categorías y queda en auditoría.
-    expect(await setBusinessType(parts.root, parts.tenantId, { businessType: 'autopartes', addCategories: true })).toEqual({ added: 0 });
+    expect(await setBusinessType(parts.root, parts.tenantId, { businessType: 'autopartes', addCategories: true })).toMatchObject({ added: 0 });
     expect(await withPlatform((tx) => tx.auditLog.count({ where: { tenantId: parts.tenantId, action: 'account.business_type' } }))).toBe(2);
     await expect(setBusinessType(parts.adminAuth, parts.tenantId, { businessType: 'ropa', addCategories: false })).rejects.toMatchObject({ status: 403 });
   });

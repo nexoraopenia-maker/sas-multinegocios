@@ -4,6 +4,7 @@ import { api } from '@/client/api';
 import { useStore } from '@/client/store';
 import { Field, Modal, Notice, Page, useAction, useLoad } from '@/client/ui/kit';
 import { SunatSettings } from '@/client/ui/SunatSettings';
+import { EXPIRY_DAY_PRESETS } from '@/shared/catalog-display';
 import { BUSINESS_ROLES, GRANTABLE, ROLE_LABELS, type BusinessRole, type Permission } from '@/shared/permissions';
 import type { SettingsDto } from '@/shared/snapshot';
 
@@ -127,7 +128,11 @@ function BusinessForm({ initial }: { initial: SettingsDto }) {
         <Field label="RUC (opcional)"><input value={f.taxId} onChange={(e) => setF({ ...f, taxId: e.target.value })} /></Field>
         <Field label="Pie del comprobante"><input value={f.ticketFooter} onChange={(e) => setF({ ...f, ticketFooter: e.target.value })} /></Field>
         <Field label="Descuento máximo del vendedor (%)"><input type="number" min={0} max={100} step="0.5" value={f.maxSellerDiscountPct} onChange={(e) => setF({ ...f, maxSellerDiscountPct: Number(e.target.value) })} /></Field>
-        <Field label="Avisar vencimiento con (días)"><input type="number" min={1} max={365} value={f.expiryDaysAhead} onChange={(e) => setF({ ...f, expiryDaysAhead: Number(e.target.value) })} /></Field>
+        <Field label="Avisar vencimiento con" hint="Cuántos días antes de vencer se avisa en Inicio, Inventario y Vender">
+          <select value={f.expiryDaysAhead} onChange={(e) => setF({ ...f, expiryDaysAhead: Number(e.target.value) })}>
+            {[...new Set<number>([...EXPIRY_DAY_PRESETS, f.expiryDaysAhead])].sort((a, b) => a - b).map((d) => <option key={d} value={d}>{d} días antes</option>)}
+          </select>
+        </Field>
       </div>
       {user.features.modules.credit && (
         <div className="card stack"><h2>Crédito</h2>

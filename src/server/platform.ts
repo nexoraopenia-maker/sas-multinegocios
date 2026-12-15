@@ -2,13 +2,14 @@
 import { randomUUID } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { z } from 'zod';
-import { BUSINESS_TYPES, categoryTemplates, type BusinessType } from '@/shared/attributes';
+import { BUSINESS_TYPES, categoryTemplates, DEFAULT_EXPIRY_DAYS, EXPIRY_DAYS, type BusinessType } from '@/shared/attributes';
 import { featuresSchema, parseFeatures, type Features } from '@/shared/features';
 import { DEFAULT_LABEL } from '@/shared/snapshot';
 import { audit } from './audit';
 import type { AuthInfo } from './auth';
 import { lock, withPlatform, withTenant } from './db';
 import { AppError, conflict, forbidden, isUniqueViolation, notFound } from './errors';
+import { resolveGiro, type GiroAsk, type GiroResolution } from './giro';
 import { assertPasswordPolicy, hashPassword } from './password';
 
 export function assertSuper(actor: AuthInfo) {
@@ -19,56 +20,87 @@ const by = (a: AuthInfo, tenantId?: string) => ({ tenantId: tenantId ?? null, us
 
 export const accountInput = z.object({
   businessName: z.string().trim().min(2).max(100),
-  businessType: z.enum(Object.keys(BUSINESS_TYPES) as [BusinessType, ...BusinessType[]]),
+  /** Rubro base, o «auto» para detectarlo del giro escrito. */
+  businessType: z.enum([...(Object.keys(BUSINESS_TYPES) as [BusinessType, ...BusinessType[]]), 'auto']).default('auto'),
+  /** Giro o actividad en texto libre («venta de pollo», «cuidado personal»…). */
+  activity: z.string().trim().max(120).default(''),
   adminName: z.string().trim().min(2).max(80),
   email: z.string().trim().toLowerCase().email().max(120),
   password: z.string(),
 });
 
-export async function createAccount(actor: AuthInfo, input: z.infer<typeof accountInput>) {
+export async function createAccount(actor: AuthInfo, input: z.input<typeof accountInput>, ask?: GiroAsk | null) {
   assertSuper(actor);
-  assertPasswordPolicy(input.password);
+  const parsed = accountInput.parse(input);
+  assertPasswordPolicy(parsed.password);
+  // El giro se decide antes de abrir la transacción: una llamada de IA no debe mantenerla abierta.
+  const giro = await resolveGiro(parsed, ask);
+  const templates = categoryTemplates(giro.type);
+  return createWith(actor, parsed, giro, templates);
+}
+
+async function createWith(actor: AuthInfo, input: z.infer<typeof accountInput>, giro: GiroResolution, templates: ReturnType<typeof categoryTemplates>) {
   const passwordHash = await hashPassword(input.password);
   const tenantId = randomUUID();
   try {
     // Todo o nada. Es el único punto donde plataforma y negocio comparten transacción: se fija el
     // contexto del negocio recién creado para insertar sus datos iniciales bajo RLS.
     await withPlatform(async (tx) => {
-      await tx.tenant.create({ data: { id: tenantId, name: input.businessName, businessType: input.businessType, features: featuresSchema.parse({}) } });
+      await tx.tenant.create({ data: { id: tenantId, name: input.businessName, businessType: giro.type, features: featuresSchema.parse({}) } });
       await tx.user.create({ data: { tenantId, email: input.email, name: input.adminName, passwordHash, role: 'ADMIN' } });
-      await audit(tx, by(actor, tenantId), 'account.create', 'Tenant', tenantId, { name: input.businessName, email: input.email });
+      await audit(tx, by(actor, tenantId), 'account.create', 'Tenant', tenantId, { name: input.businessName, email: input.email, businessType: giro.type, activity: input.activity, giroSource: giro.source, matched: giro.matched });
       await tx.$executeRaw`SELECT set_config('app.tenant_id', ${tenantId}, true)`;
-      await tx.tenantSettings.create({ data: { tenantId, legalName: input.businessName, labelFormat: { ...DEFAULT_LABEL } } });
+      await tx.tenantSettings.create({ data: { tenantId, legalName: input.businessName, labelFormat: { ...DEFAULT_LABEL }, expiryDaysAhead: EXPIRY_DAYS[giro.type] ?? DEFAULT_EXPIRY_DAYS } });
       await tx.branch.create({ data: { tenantId, code: 'T01', name: 'Principal' } });
-      await tx.category.createMany({ data: categoryTemplates(input.businessType).map((c) => ({ tenantId, ...c })) });
+      await tx.category.createMany({ data: templates.map((c) => ({ tenantId, ...c })) });
     });
   } catch (e) {
     if (isUniqueViolation(e)) throw conflict('Ese correo ya está registrado');
     throw e;
   }
-  return { tenantId };
+  return { tenantId, giro: { ...giro, categories: templates.map((c) => c.name) } };
 }
 
 /**
- * Cambia el rubro de una cuenta. No toca productos ni categorías existentes; opcionalmente agrega las categorías
- * iniciales del rubro que aún no existan (por nombre).
+ * Cambia el rubro de una cuenta (el elegido o el detectado del giro escrito). Nunca toca productos. Opcionalmente:
+ * agrega las categorías del rubro que falten, elimina las categorías SIN productos que no pertenecen al rubro nuevo
+ * (las que tienen productos se conservan siempre) y aplica los días de aviso de vencimiento recomendados.
  */
-export async function setBusinessType(actor: AuthInfo, tenantId: string, input: { businessType: string; addCategories: boolean }) {
+export async function setBusinessType(
+  actor: AuthInfo, tenantId: string,
+  input: { businessType?: string; activity?: string; addCategories: boolean; replaceEmptyCategories?: boolean; applyDefaults?: boolean },
+  ask?: GiroAsk | null,
+) {
   assertSuper(actor);
-  const businessType = accountInput.shape.businessType.parse(input.businessType);
+  const giro = await resolveGiro({ businessType: input.businessType, activity: input.activity }, ask);
+  const businessType = giro.type;
   const t = await findTenant(tenantId);
   if (t.status === 'DELETED') throw conflict('La cuenta está eliminada');
   return withPlatform(async (tx) => {
     await tx.tenant.update({ where: { id: tenantId }, data: { businessType } });
     await tx.$executeRaw`SELECT set_config('app.tenant_id', ${tenantId}, true)`;
+    const templates = categoryTemplates(businessType);
+    const wanted = new Set(templates.map((c) => c.name.toLowerCase()));
+    let removed = 0;
+    if (input.replaceEmptyCategories) {
+      const used = new Set((await tx.product.groupBy({ by: ['categoryId'], where: { tenantId } })).map((p) => p.categoryId));
+      const stale = (await tx.category.findMany({ where: { tenantId }, select: { id: true, name: true } })).filter((c) => !used.has(c.id) && !wanted.has(c.name.toLowerCase()));
+      if (stale.length) removed = (await tx.category.deleteMany({ where: { tenantId, id: { in: stale.map((c) => c.id) } } })).count;
+    }
     let added = 0;
-    if (input.addCategories) {
+    if (input.addCategories || input.replaceEmptyCategories) {
       const existing = new Set((await tx.category.findMany({ where: { tenantId }, select: { name: true } })).map((c) => c.name.toLowerCase()));
-      const missing = categoryTemplates(businessType).filter((c) => !existing.has(c.name.toLowerCase()));
+      const missing = templates.filter((c) => !existing.has(c.name.toLowerCase()));
       if (missing.length) added = (await tx.category.createMany({ data: missing.map((c) => ({ tenantId, ...c })) })).count;
     }
-    await audit(tx, by(actor, tenantId), 'account.business_type', 'Tenant', tenantId, { from: t.businessType, to: businessType, categoriesAdded: added });
-    return { added };
+    if (input.applyDefaults) {
+      await tx.tenantSettings.update({ where: { tenantId }, data: { expiryDaysAhead: EXPIRY_DAYS[businessType] ?? DEFAULT_EXPIRY_DAYS } });
+    }
+    await audit(tx, by(actor, tenantId), 'account.business_type', 'Tenant', tenantId, {
+      from: t.businessType, to: businessType, activity: input.activity ?? '', giroSource: giro.source, matched: giro.matched,
+      categoriesAdded: added, categoriesRemoved: removed, defaultsApplied: !!input.applyDefaults,
+    });
+    return { added, removed, giro };
   });
 }
 

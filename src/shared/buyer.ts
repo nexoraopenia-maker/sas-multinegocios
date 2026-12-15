@@ -88,3 +88,6 @@ export function buyerPayload(state: BuyerState, newId: () => string, allowUpdate
 /** Nombres anteriores. */
 export const typeInvoiceDocument = typeDocument;
 export const applyRucAnswer = applyLookupAnswer;
+
+/** El autocompletado por RUC/DNI lo habilita la función SUNAT o el módulo «Consulta de RUC / DNI» que activa el SuperAdmin. */
+export const lookupEnabled = (features: { sunat: boolean; modules: { buyerLookup: boolean } }) => features.sunat || features.modules.buyerLookup;

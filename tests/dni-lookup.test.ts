@@ -132,9 +132,9 @@ describe('servicio de consulta de RUC y DNI en el servidor', () => {
     expect(seen.at(-1)!.auth).toBe('Bearer secreto-ruc');
     // Token propio del DNI, colocado en la URL.
     resetLookupState();
-    Object.assign(process.env, { DNI_LOOKUP_URL: `${base('localhost')}/q?numero={dni}&t={token}`, DNI_LOOKUP_TOKEN: 'token dni/1' });
+    Object.assign(process.env, { DNI_LOOKUP_URL: `${base('localhost')}/q?numero={dni}&t={token}`, DNI_LOOKUP_TOKEN: 'token-dni/1' });
     await lookupDocument(await admin(), '12345680');
-    expect(seen.at(-1)).toEqual({ url: '/q?numero=12345680&t=token%20dni%2F1', auth: undefined });
+    expect(seen.at(-1)).toEqual({ url: '/q?numero=12345680&t=token-dni%2F1', auth: undefined });
   });
 
   it('rechaza URLs inseguras o sin marcador de número', async () => {

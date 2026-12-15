@@ -46,12 +46,15 @@ export default async function Account({ params }: { params: Promise<{ id: string
         </section>
         {!deleted && (
           <section className="card stack">
-            <h2>Rubro</h2>
-            <p className="muted">Ajusta cómo se comporta la aplicación (p. ej. en autopartes no se piden vencimientos opcionales). No cambia productos ni categorías existentes.</p>
+            <h2>Rubro y giro</h2>
+            <p className="muted">Define las categorías y valores iniciales del negocio (p. ej. en autopartes no se piden vencimientos opcionales). Nunca borra productos ni categorías que tengan productos.</p>
             <ActionForm action={businessTypeAction} submit="Guardar rubro" tone="">
               {hidden}
-              <label className="field"><span>Rubro de la cuenta</span><select name="businessType" defaultValue={a.businessType}>{Object.entries(BUSINESS_TYPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
-              <label className="check"><input type="checkbox" name="addCategories" defaultChecked /> Agregar las categorías iniciales del rubro que falten</label>
+              <label className="field"><span>Giro o actividad (texto libre, opcional)</span><input name="activity" maxLength={120} placeholder="Ej.: panadería, venta de pollo, cuidado personal" /></label>
+              <label className="field"><span>Rubro de la cuenta</span><select name="businessType" defaultValue={a.businessType}><option value="auto">Detectar según el giro escrito</option>{Object.entries(BUSINESS_TYPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+              <label className="check"><input type="checkbox" name="addCategories" defaultChecked /> Agregar las categorías del rubro que falten</label>
+              <label className="check"><input type="checkbox" name="replaceEmptyCategories" /> Reemplazar: eliminar las categorías sin productos que no son del rubro</label>
+              <label className="check"><input type="checkbox" name="applyDefaults" /> Aplicar los días de aviso de vencimiento recomendados para el rubro</label>
             </ActionForm>
           </section>
         )}

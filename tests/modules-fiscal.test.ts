@@ -35,7 +35,7 @@ describe('módulos controlados solo por el SuperAdmin', () => {
   it('los módulos existentes nacen activos y los nuevos, apagados', () => {
     const modules = parseFeatures({}).modules;
     expect(Object.fromEntries(MODULE_KEYS.map((k) => [k, modules[k]]))).toEqual(Object.fromEntries(MODULE_KEYS.map((k) => [k, MODULE_DEFS[k].on])));
-    expect(modules).toMatchObject({ pos: true, cash: true, reports: true, dashboard: false, purchaseScan: false });
+    expect(modules).toMatchObject({ pos: true, cash: true, reports: true, dashboard: false, purchaseScan: false, buyerLookup: false });
     // Cuentas anteriores, sin la clave en su JSON, conservan el comportamiento de siempre.
     expect(parseFeatures({ alertExpiry: true, multiBranch: true }).modules.pos).toBe(true);
   });

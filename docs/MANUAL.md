@@ -150,3 +150,14 @@ Un equipo sin conexión se entera de una suspensión la próxima vez que se cone
 - Si dos artículos son idénticos en nombre, marca y atributos, se muestra el final del código de barras para distinguirlos. Si aparece «Mostrando 20 de N», escribe la marca o la presentación.
 - **Perfumería y boutique:** el SuperAdmin puede asignar ese rubro a una cuenta (Cuentas → rubro, con «agregar categorías»). La categoría Perfumes pide concentración (EDP, EDT, Parfum, EDC, Body Mist) y presentación (30 ml, 50 ml, 100 ml…) por variante, y género y familia olfativa por producto; ninguno es obligatorio. Para ofrecer otras opciones, edita la categoría en **Categorías**.
 - Al crear un producto, la marca sugiere las ya usadas y se avisa si ya existe uno con el mismo nombre y marca: en ese caso agrega una variante en lugar de duplicarlo.
+
+## Consulta automática de RUC y DNI al cobrar
+- Al escribir un **RUC (11 dígitos)** o **DNI (8)** en «Cliente» del cobro, se rellenan la razón social o el nombre y la dirección, sin pisar lo que ya escribiste. Siempre puedes escribirlos a mano.
+- Si no se completa, el cobro dice por qué: cuenta sin la consulta activada, consulta sin configurar, credencial rechazada, límite del proveedor agotado, documento no encontrado o servicio sin respuesta. El administrador ve además qué revisar.
+- **SuperAdmin → Consulta RUC/DNI:** estado de las variables del servidor (sin mostrar tokens) y botón «Probar consulta». Para activarla a un negocio sin SUNAT, marca el módulo «Consulta automática de RUC / DNI» en su ficha.
+
+## Giro del negocio, venta por peso y vencimientos
+- **Nueva cuenta (SuperAdmin):** escribe el giro («venta de pollo», «cuidado personal», «panadería»…) y deja «Detectar según el giro escrito», o elige un rubro base (que manda sobre el texto). El sistema crea solo las categorías de ese giro, activa el control de vencimiento donde corresponde y fija los días de aviso recomendados. El mensaje de confirmación dice qué rubro reconoció y qué categorías creó.
+- **Cuenta existente:** en su ficha, «Rubro y giro». Puedes agregar las categorías que falten, **reemplazar** (elimina las categorías sin productos que no son del rubro nuevo; nunca las que tienen productos) y aplicar los días de aviso recomendados.
+- **Venta por peso:** en pollería, panadería y similares, el producto trae «Venta: Por kg»; en el POS se pide el peso en kg (pasos de 0,1) y el precio es por kg.
+- **Vencimientos:** en Configuración elige con cuántos días de anticipación avisar (3, 7, 15, 30, 60 o 90). Verás los días restantes en Inicio, un contador en el menú, y una advertencia en el buscador y en la línea del POS si el producto está por vencer o vencido (no bloquea la venta).

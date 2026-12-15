@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { useStore } from '@/client/store';
 import { Dashboard } from '@/client/ui/Dashboard';
 import { Empty, Page } from '@/client/ui/kit';
-import { buildItems } from '@/client/ui/products';
+import { buildItems, ExpiryTag } from '@/client/ui/products';
 import { computeAlerts } from '@/shared/alerts';
 import { alertSwitches } from '@/shared/snapshot';
 
@@ -70,7 +70,7 @@ export default function Home() {
               </table>
             ) : (
               <table><thead><tr><th>Producto</th><th>Lote</th><th>Vence</th><th>Sucursal</th><th className="num">Cantidad</th></tr></thead>
-                <tbody>{alerts[tab].map((a) => <tr key={a.branchId + a.variantId + a.lotCode}><td><a href={`/app/kardex?v=${a.variantId}`}>{a.label}</a><small>{a.sku}</small></td><td>{a.lotCode}</td><td>{a.expiresAt}</td><td>{branch(a.branchId)}</td><td className="num">{a.quantity}</td></tr>)}</tbody>
+                <tbody>{alerts[tab].map((a) => <tr key={a.branchId + a.variantId + a.lotCode}><td><a href={`/app/kardex?v=${a.variantId}`}>{a.label}</a><small>{a.sku}</small></td><td>{a.lotCode}</td><td>{a.expiresAt} <ExpiryTag expiresAt={a.expiresAt} daysAhead={switches.daysAhead} /></td><td>{branch(a.branchId)}</td><td className="num">{a.quantity}</td></tr>)}</tbody>
               </table>
             )}
             {!alerts[tab].length && <Empty>Sin productos en esta alerta.</Empty>}

@@ -1,19 +1,21 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
-import { api } from '@/client/api';
+import { api, ApiError } from '@/client/api';
 import { useStore } from '@/client/store';
 import { Field, Modal, Notice, Page, useAction } from '@/client/ui/kit';
-import { ItemTitle, ProductPicker, StockTag, stockOf, useItems, type Item } from '@/client/ui/products';
+import { expiryOf, ItemTitle, ProductPicker, StockTag, stockOf, useItems, type Item } from '@/client/ui/products';
 import { Receipt, type ReceiptData } from '@/client/ui/Receipt';
-import { offersOptionalExpiry } from '@/shared/attributes';
-import { applyLookupAnswer, buyerPayload, EMPTY_STATE, isLookupDocument, pickBuyer, typeDocument, type BuyerForm, type BuyerState, type RucAnswer } from '@/shared/buyer';
+import { offersOptionalExpiry, soldByWeight } from '@/shared/attributes';
+import { expiryNotice } from '@/shared/catalog-display';
+import { applyLookupAnswer, buyerPayload, EMPTY_STATE, isLookupDocument, lookupEnabled, pickBuyer, typeDocument, type BuyerForm, type BuyerState, type RucAnswer } from '@/shared/buyer';
 import type { SaleFiscal } from '@/shared/receipt';
 import { FISCAL_DOCS, fiscalStatus, NO_FISCAL, type FiscalDoc } from '@/shared/fiscal';
 import { invoiceProblem, isValidRuc } from '@/shared/fiscal-docs';
-import { money, round2, saleTotals } from '@/shared/money';
+import { money, round2, round3, saleTotals } from '@/shared/money';
 import { PAYMENT_LABELS, type PaymentMethodT } from '@/shared/operations';
 import { creditAvailable, INSTALLMENT_DAYS, installmentAmount, MAX_INSTALLMENTS, overdueSummary } from '@/shared/credit';
 import { missingForWholesale, priceFor, wholesaleApplies, type PriceTier } from '@/shared/pricing';
+import { alertSwitches } from '@/shared/snapshot';
 import { addDays, allocateFefo, todayISO } from '@/shared/stock';
 
 interface Line { variantId: string; quantity: string; price: string; discount: string; lotId: string; /** El precio lo fijó una persona con permiso; no se recalcula por mayor/menor. */ manual?: boolean }
@@ -41,7 +43,7 @@ export default function Pos() {
   const customer = buyer.form;
   const setCustomer = (form: BuyerForm) => setBuyer((old) => ({ ...old, form }));
   /** Respuesta de la consulta de RUC; solo vale mientras coincida con lo escrito. */
-  const [ruc, setRuc] = useState<(RucAnswer & { address: string; status: string; message: string }) | null>(null);
+  const [ruc, setRuc] = useState<(RucAnswer & { address: string; status: string; message: string; hint?: string }) | null>(null);
   const [receipt, setReceipt] = useState<ReceiptData | null>(null);
   const { busy, message, setMessage, run } = useAction();
 
@@ -65,6 +67,17 @@ export default function Pos() {
     const late = mine.reduce((acc, r) => { const o = overdueSummary(r.schedule); return { count: acc.count + o.count, amount: round2(acc.amount + o.amount) }; }, { count: 0, amount: 0 });
     return { owed, late, limit: pickedCustomer.creditLimit ?? null, available: creditAvailable(pickedCustomer.creditLimit, owed) };
   })();
+  // Avisos de vencimiento de lo que se está vendiendo (solo si las alertas de vencimiento están activas).
+  const sw = alertSwitches(user.features, s.settings);
+  const expiryOfLine = (l: Line) => {
+    const item = byId.get(l.variantId);
+    if (!item || !item.product.tracksExpiry || (!sw.expired && !sw.expiring)) return null;
+    const date = l.lotId ? s.lots.find((x) => x.id === l.lotId)?.expiresAt ?? null : expiryOf(s, branchId, item);
+    const notice = expiryNotice(date, todayISO(), sw.daysAhead);
+    return notice && (notice.level === 'expired' ? sw.expired : sw.expiring) ? { ...notice, date } : null;
+  };
+  const expiryWarnings = cart.map(expiryOfLine).filter((x) => x !== null);
+  const expiredInCart = expiryWarnings.filter((x) => x.level === 'expired').length;
   const creditBalance = onCredit ? round2(Math.max(0, totals.total - paid)) : 0;
   // Factura: se valida antes de cobrar. Boleta y comprobante interno no cambian.
   const invoice = fiscalDoc === 'FACTURA';
@@ -75,15 +88,16 @@ export default function Pos() {
   const docKind = typedDoc.length === 11 ? 'RUC' : 'DNI';
   const byHand = invoice ? 'la razón social' : 'el nombre';
   // RUC o DNI completo de alguien que no es un cliente de este dispositivo: se consulta al servidor (solo ayuda).
-  const needsLookup = paying && user.features.sunat && !buyer.record && isLookupDocument(typedDoc);
+  const canLookup = lookupEnabled(user.features);
+  const needsLookup = paying && canLookup && !buyer.record && isLookupDocument(typedDoc);
   const answer = needsLookup && ruc?.docNumber === typedDoc ? ruc : null;
   useEffect(() => {
     if (!needsLookup || !online) return;
     let stale = false;
     const timer = setTimeout(() => {
-      api<RucAnswer & { address: string; status: string; message: string }>(`buyer/${typedDoc}`, { timeout: 10_000 })
+      api<RucAnswer & { address: string; status: string; message: string; hint?: string }>(`buyer/${typedDoc}`, { timeout: 10_000 })
         .then((r) => { if (!stale) { setRuc(r); setBuyer((old) => applyLookupAnswer(old, r)); } })
-        .catch(() => { if (!stale) setRuc({ source: 'none', docNumber: typedDoc, name: '', phone: '', email: '', address: '', status: '', message: `No se pudo consultar el documento: escribe ${byHand}.` }); });
+        .catch((e) => { if (!stale) setRuc({ source: 'none', docNumber: typedDoc, name: '', phone: '', email: '', address: '', status: '', message: e instanceof ApiError ? `${e.message} (escribe ${byHand}).` : `No se pudo consultar el documento: escribe ${byHand}.` }); });
     }, 250);
     return () => { stale = true; clearTimeout(timer); };
     // byHand solo cambia el texto del aviso.
@@ -214,18 +228,22 @@ export default function Pos() {
               const lots = item.product.tracksExpiry || offersOptionalExpiry(user.businessType) ? lotsFor(l.variantId) : [];
               const suggested = lots.length ? allocateFefo(lots.map((x) => ({ lotId: x.id, expiresAt: x.expiresAt, quantity: x.quantity })), n(l.quantity)) : [];
               const stock = stockOf(s, branchId, l.variantId);
+              // Venta por peso: se pide el peso en kilos, con pasos de 0,1 kg.
+              const weight = soldByWeight(item.product.attributes);
+              const step = weight ? 0.1 : 1;
+              const warning = expiryOfLine(l);
               return (
                 <li key={`${l.variantId}-${i}`} className="card">
-                  <div className="row between"><span className="cart-head"><ItemTitle item={item} /><small>SKU {item.variant.sku}{can('prices.view') ? ` · ${money(unit(l))} c/u` : ''}</small></span><button className="btn ghost" onClick={() => setCart(cart.filter((_, j) => j !== i))} aria-label={`Quitar ${item.label}`}>✕</button></div>
+                  <div className="row between"><span className="cart-head"><ItemTitle item={item} /><small>SKU {item.variant.sku}{can('prices.view') ? ` · ${money(unit(l))} ${weight ? 'por kg' : 'c/u'}` : ''}</small></span><button className="btn ghost" onClick={() => setCart(cart.filter((_, j) => j !== i))} aria-label={`Quitar ${item.label}`}>✕</button></div>
                   <div className="line-grid">
-                    <Field label="Cantidad">
+                    <Field label={weight ? 'Peso (kg)' : 'Cantidad'}>
                       <span className="stepper">
-                        <button type="button" className="btn" aria-label="Menos" onClick={() => edit(i, { quantity: String(Math.max(1, n(l.quantity) - 1)) })}>−</button>
+                        <button type="button" className="btn" aria-label="Menos" onClick={() => edit(i, { quantity: String(Math.max(step, round3(n(l.quantity) - step))) })}>−</button>
                         <input inputMode="decimal" value={l.quantity} onChange={(e) => edit(i, { quantity: e.target.value })} />
-                        <button type="button" className="btn" aria-label="Más" onClick={() => edit(i, { quantity: String(n(l.quantity) + 1) })}>+</button>
+                        <button type="button" className="btn" aria-label="Más" onClick={() => edit(i, { quantity: String(round3(n(l.quantity) + step)) })}>+</button>
                       </span>
                     </Field>
-                    <Field label={m.wholesale && wholesaleApplies(item.variant, n(l.quantity)) && tier === 'WHOLESALE' && !l.manual ? 'Precio (mayor)' : 'Precio'}><input inputMode="decimal" value={l.manual ? l.price : unit(l).toFixed(2)} readOnly={!can('prices.manage')} onChange={(e) => edit(i, { price: e.target.value, manual: true })} /></Field>
+                    <Field label={m.wholesale && wholesaleApplies(item.variant, n(l.quantity)) && tier === 'WHOLESALE' && !l.manual ? 'Precio (mayor)' : weight ? 'Precio por kg' : 'Precio'}><input inputMode="decimal" value={l.manual ? l.price : unit(l).toFixed(2)} readOnly={!can('prices.manage')} onChange={(e) => edit(i, { price: e.target.value, manual: true })} /></Field>
                     <Field label="Descuento S/"><input inputMode="decimal" value={l.discount} placeholder="0.00" onChange={(e) => edit(i, { discount: e.target.value })} /></Field>
                     <Field label="Importe"><output>{money(totals.lines[i])}</output></Field>
                   </div>
@@ -243,6 +261,7 @@ export default function Pos() {
                       </select>
                     </Field>
                   )}
+                  {warning && <p className={`msg ${warning.level === 'expired' ? 'error' : 'info'}`} role="status">{warning.level === 'expired' ? '⚠ ' : ''}{warning.text}: {warning.level === 'expired' ? 'revisa este producto antes de venderlo' : 'conviene venderlo primero'}.</p>}
                   {n(l.quantity) > stock ? <small className="warn-text">Stock en esta sucursal: {stock}</small> : <StockTag stock={stock} min={item.variant.minStock} />}
                 </li>
               );
@@ -251,6 +270,7 @@ export default function Pos() {
         </section>
         <aside className="card checkout">
           <dl><div><dt>Subtotal</dt><dd>{money(totals.subtotal)}</dd></div><div><dt>Descuento</dt><dd>{money(totals.discount)}</dd></div><div className="total"><dt>Total</dt><dd>{money(totals.total)}</dd></div></dl>
+          {expiryWarnings.length > 0 && <p className={`msg ${expiredInCart ? 'error' : 'info'}`} role="status">{expiredInCart ? `${expiredInCart} producto(s) vencido(s) en la venta` : `${expiryWarnings.length} producto(s) por vencer en la venta`}.</p>}
           <button className="btn primary big" disabled={!cart.length || (cashRequired && !s.cashSession)} onClick={checkout}>Cobrar</button>
           {!paying && <Notice message={message} />}
         </aside>
@@ -330,8 +350,9 @@ export default function Pos() {
               <Field label="Correo"><input type="email" value={customer.email} onChange={(e) => setCustomer({ ...customer, email: e.target.value })} /></Field>
               <Field label={invoice ? 'Dirección fiscal' : 'Dirección'}><input maxLength={200} value={customer.address ?? ''} onChange={(e) => setCustomer({ ...customer, address: e.target.value })} /></Field>
             </div>
+            {paying && !canLookup && !buyer.record && isLookupDocument(typedDoc) && <p className="muted" role="status">La consulta automática de {docKind} no está activada para tu cuenta: {byHand === 'la razón social' ? 'escribe la razón social' : 'escribe el nombre'}.</p>}
             {needsLookup && !answer && <p className="muted" role="status">{online ? `Consultando el ${docKind}…` : `Sin conexión: escribe ${byHand}.`}</p>}
-            {answer?.source === 'none' && <p className="muted">{answer.message}</p>}
+            {answer?.source === 'none' && <p className="msg info" role="status">{answer.message}{answer.hint && <small>{answer.hint}</small>}</p>}
             {answer?.source === 'service' && answer.status && <p className="muted">{<span className={/ACTIVO/i.test(answer.status) && !/NO HABIDO/i.test(answer.status) ? '' : 'warn-text'}>SUNAT: {answer.status}</span>}</p>}
             {buyer.record && <p className="muted">Cliente registrado: si corriges sus datos aquí, se actualizan.</p>}
             {invoiceError && <p className="msg info" role="status">{invoiceError}</p>}

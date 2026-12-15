@@ -1,11 +1,14 @@
 'use client';
 import { usePathname } from 'next/navigation';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { computeAlerts } from '@/shared/alerts';
 import { MODULE_DISABLED_MESSAGE, pageEnabled, type ModuleKey } from '@/shared/modules';
 import type { Permission } from '@/shared/permissions';
 import { ROLE_LABELS } from '@/shared/permissions';
+import { alertSwitches } from '@/shared/snapshot';
 import { api, OfflineError } from '../api';
 import { clearLocalBusinessData, StoreProvider, useStore } from '../store';
+import { buildItems } from './products';
 
 type NavItem = { href: string; label: string; icon: string; show?: Permission[]; feature?: 'multiBranch' | 'aiAgent' | 'sunat'; module?: ModuleKey };
 const NAV: NavItem[] = [
@@ -84,10 +87,23 @@ function Frame({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const items = NAV.filter((n) => (!n.show || n.show.some(can)) && (!n.feature || user.features[n.feature]) && (!n.module || user.features.modules[n.module]));
   const quick = items.slice(0, 4);
+  // Notificación de vencimientos (vencidos + por vencer) de la sucursal activa; se calcula en el dispositivo, también sin conexión.
+  const canAlerts = can('alerts.view');
+  const expiryCount = useMemo(() => {
+    if (!view || !canAlerts) return 0;
+    const sw = alertSwitches(user.features, view.settings);
+    if (!sw.expired && !sw.expiring) return 0;
+    const a = computeAlerts({
+      variants: buildItems(view).filter((i) => i.product.tracksExpiry).map((i) => ({ id: i.variant.id, label: i.label, sku: i.variant.sku, minStock: 0, tracksExpiry: true, active: i.variant.active && i.product.active })),
+      balances: view.balances, lots: view.lots, branchIds: [branchId], switches: { ...sw, lowStock: false },
+    });
+    return a.expired.length + a.expiring.length;
+  }, [view, canAlerts, branchId, user.features]);
   const link = (n: NavItem) => (
     <a key={n.href} href={n.href} aria-current={path === n.href ? 'page' : undefined}>
       <span aria-hidden>{n.icon}</span>{n.label}
       {n.href === '/app/avisos' && !!view?.openNotices && <em className="count">{view.openNotices}</em>}
+      {n.href === '/app' && expiryCount > 0 && <em className="count" title="Productos vencidos o por vencer" aria-label={`${expiryCount} productos vencidos o por vencer`}>{expiryCount}</em>}
     </a>
   );
   return (

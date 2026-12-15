@@ -1,9 +1,10 @@
 'use client';
 import { useMemo, useRef, useState } from 'react';
-import { brandText, codeTail, fold, lookalikeIds, matchRank, stockLevel, traitValues } from '@/shared/catalog-display';
+import { brandText, codeTail, expiryNotice, fold, lookalikeIds, matchRank, stockLevel, traitValues } from '@/shared/catalog-display';
 import { round3 } from '@/shared/money';
+import { nextExpiry, todayISO } from '@/shared/stock';
 import { cleanScan, looksLikeBarcode, matchCode } from '@/shared/scan';
-import { variantLabel, type ProductDto, type Snapshot, type VariantDto } from '@/shared/snapshot';
+import { alertSwitches, variantLabel, type ProductDto, type Snapshot, type VariantDto } from '@/shared/snapshot';
 import { useStore } from '../store';
 import { ScanButton, type ScanFeedback } from './Scanner';
 
@@ -46,6 +47,15 @@ export function ItemTitle({ item }: { item: Item }) {
   );
 }
 
+/** Aviso de vencimiento: «Vencido hace N d» o «Vence en N d»; nada si el lote está lejos de vencer. */
+export function ExpiryTag({ expiresAt, daysAhead, show = { expired: true, soon: true } }: { expiresAt: string | null | undefined; daysAhead: number; show?: { expired: boolean; soon: boolean } }) {
+  const notice = expiryNotice(expiresAt, todayISO(), daysAhead);
+  return notice && (notice.level === 'expired' ? show.expired : show.soon) ? <span className={`tag expiry ${notice.level === 'expired' ? 'danger' : 'warn'}`}>{notice.text}</span> : null;
+}
+
+/** Lote que vence primero con existencias en la sucursal, solo para productos que controlan vencimiento. */
+export const expiryOf = (view: Snapshot, branchId: string, item: Item) => (item.product.tracksExpiry ? nextExpiry(view.lots, view.balances, branchId, item.variant.id)?.expiresAt ?? null : null);
+
 /** Existencias con color: sin stock, bajo el mínimo o normal. */
 export function StockTag({ stock, min }: { stock: number; min: number }) {
   const level = stockLevel(stock, min);
@@ -79,8 +89,9 @@ export const findByCode = (items: Item[], code: string) => {
 
 /** Búsqueda manual, lector físico (escribe y pulsa Enter) o cámara. */
 export function ProductPicker({ onPick, onlyActive = true, autoFocus = false }: { onPick: (item: Item) => void; onlyActive?: boolean; autoFocus?: boolean }) {
-  const { view, branchId, can } = useStore();
+  const { view, branchId, can, user } = useStore();
   const { items } = useItems();
+  const sw = view ? alertSwitches(user.features, view.settings) : null;
   const [query, setQuery] = useState('');
   const [missing, setMissing] = useState('');
   const pool = onlyActive ? items.filter((i) => i.variant.active && i.product.active) : items;
@@ -135,6 +146,7 @@ export function ProductPicker({ onPick, onlyActive = true, autoFocus = false }: 
                   <button type="button" onClick={() => pick(i)}>
                     <span className="res-main">
                       <ItemTitle item={i} />
+                      <ExpiryTag expiresAt={expiryOf(view, branchId, i)} daysAhead={view.settings.expiryDaysAhead} show={{ expired: !!sw?.expired, soon: !!sw?.expiring }} />
                       <small>SKU {i.variant.sku}{i.category ? ` · ${i.category}` : ''}{similar.has(i.variant.id) ? ` · Cód. ${codeTail(i.variant.barcode)}` : ''}</small>
                       {detailOf(i) && <small>{detailOf(i)}</small>}
                     </span>

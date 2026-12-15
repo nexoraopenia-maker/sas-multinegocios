@@ -4,7 +4,7 @@ import { api } from '@/client/api';
 import { useStore } from '@/client/store';
 import { Field, Notice, useAction } from '@/client/ui/kit';
 import { ScanButton } from '@/client/ui/Scanner';
-import { defaultCategory, type AttributeDef } from '@/shared/attributes';
+import { attributeDefaults, defaultCategory, type AttributeDef } from '@/shared/attributes';
 import { fold } from '@/shared/catalog-display';
 import { matchCode } from '@/shared/scan';
 import type { Snapshot } from '@/shared/snapshot';
@@ -34,11 +34,13 @@ export function ProductForm({ id, view, onSaved, onDeleted }: { id: string | nul
   const existing = view.products.find((p) => p.id === id);
   const [form, setForm] = useState(() => ({
     categoryId: existing?.categoryId ?? defaultCategory(view.categories, user.businessType)?.id ?? '', name: existing?.name ?? '', brand: existing?.brand ?? '', description: existing?.description ?? '',
-    tracksExpiry: existing?.tracksExpiry ?? defaultCategory(view.categories, user.businessType)?.tracksExpiry ?? false, active: existing?.active ?? true, attributes: text(existing?.attributes ?? {}),
+    tracksExpiry: existing?.tracksExpiry ?? defaultCategory(view.categories, user.businessType)?.tracksExpiry ?? false, active: existing?.active ?? true,
+    // Producto nuevo: los atributos que la categoría trae con valor inicial (p. ej. «Venta: Por kg»).
+    attributes: existing ? text(existing.attributes ?? {}) : attributeDefaults(defaultCategory(view.categories, user.businessType)?.attributes ?? [], false),
   }));
   const [variants, setVariants] = useState<VariantForm[]>(() => existing
     ? view.variants.filter((v) => v.productId === id).map((v) => ({ ...empty(), id: v.id, sku: v.sku, barcode: v.barcode, attributes: text(v.attributes), price: String(v.price), wholesalePrice: v.wholesalePrice == null ? '' : String(v.wholesalePrice), wholesaleMinQty: v.wholesaleMinQty == null ? '' : String(v.wholesaleMinQty), cost: v.cost === null ? '' : String(v.cost), minStock: String(v.minStock), active: v.active }))
-    : [empty()]);
+    : [{ ...empty(), attributes: attributeDefaults(defaultCategory(view.categories, user.businessType)?.attributes ?? [], true) }]);
   const { busy, message, run } = useAction();
   const [confirming, setConfirming] = useState(false);
   const category = view.categories.find((c) => c.id === form.categoryId);
@@ -94,7 +96,12 @@ export function ProductForm({ id, view, onSaved, onDeleted }: { id: string | nul
       {!online && <p className="msg info">Crear, editar o eliminar productos requiere conexión.</p>}
       <form className="stack" onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <div className="card grid3 top">
-          <Field label="Categoría"><select value={form.categoryId} onChange={(e) => { const c = view.categories.find((x) => x.id === e.target.value); setForm({ ...form, categoryId: e.target.value, tracksExpiry: c?.tracksExpiry ?? false }); }}>{view.categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
+          <Field label="Categoría"><select value={form.categoryId} onChange={(e) => {
+            const c = view.categories.find((x) => x.id === e.target.value);
+            // En un producto nuevo, los valores iniciales siguen a la categoría; en uno existente se conservan.
+            if (!id) { setForm({ ...form, categoryId: e.target.value, tracksExpiry: c?.tracksExpiry ?? false, attributes: attributeDefaults(c?.attributes ?? [], false) }); setVariants((old) => old.map((v) => (v.id ? v : { ...v, attributes: attributeDefaults(c?.attributes ?? [], true) }))); return; }
+            setForm({ ...form, categoryId: e.target.value, tracksExpiry: c?.tracksExpiry ?? false });
+          }}>{view.categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
           <Field label="Nombre *"><input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
           <Field label="Marca"><input list="product-brands" maxLength={80} value={form.brand} onChange={(e) => setForm({ ...form, brand: e.target.value })} /></Field>
           <datalist id="product-brands">{brands.map((b) => <option key={b} value={b} />)}</datalist>
@@ -129,7 +136,7 @@ export function ProductForm({ id, view, onSaved, onDeleted }: { id: string | nul
           </div>
         ))}
         <div className="row">
-          <button type="button" className="btn" onClick={() => setVariants([...variants, { ...empty(), price: variants.at(-1)?.price ?? '', cost: variants.at(-1)?.cost ?? '' }])}>+ Variante</button>
+          <button type="button" className="btn" onClick={() => setVariants([...variants, { ...empty(), attributes: attributeDefaults(variantDefs, true), price: variants.at(-1)?.price ?? '', cost: variants.at(-1)?.cost ?? '' }])}>+ Variante</button>
           <button className="btn primary" disabled={busy || !online}>Guardar producto</button>
         </div>
         <Notice message={message} />

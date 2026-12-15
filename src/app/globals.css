@@ -106,6 +106,7 @@ dl .total { font-size: 1.4rem; font-weight: 800; }
 .res-main, .cart-head { display: flex; flex-direction: column; gap: .15rem; min-width: 0; }
 .results .end { display: flex; flex-direction: column; align-items: flex-end; justify-content: center; gap: .2rem; }
 .tag.stock { margin: 0; }
+.res-main .tag, .cart .tag.expiry { align-self: flex-start; margin: 0; }
 .line-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: .6rem; margin: .4rem 0; }
 .stepper { display: flex; gap: .25rem; } .stepper input { text-align: center; min-width: 0; }
 input.qty { width: 100px; flex: none; text-align: right; }

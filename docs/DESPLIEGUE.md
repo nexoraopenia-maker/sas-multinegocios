@@ -120,3 +120,8 @@ No definas `SUNAT_SOAP_URL` ni `SUNAT_CONSULT_URL` en Vercel: existen solo para 
    Debe responder con los contadores; sin la cabecera responde 401. La pantalla muestra la última ejecución.
 8. Revisa observaciones y rechazos antes de seguir. El resumen diario y la baja son lo que más conviene comprobar aquí.
 9. **Producción:** registra el certificado en SOL, usa el usuario SOL secundario real, cambia a las series definitivas (también las de notas) y entorno Producción, y define `SUNAT_ALLOW_PRODUCTION=true`. Emite primero un comprobante de bajo importe y verifícalo en SOL.
+
+### Consulta de RUC y DNI en Vercel (2026-12-15)
+- **Sin migraciones nuevas.** Solo código. (Sigue pendiente de aplicar, si aún no se hizo, `20261212000000_customer_address`.)
+- Variables en Vercel → Settings → Environment Variables, entorno **Production** (y Preview si se usa): `RUC_LOOKUP_URL`, `RUC_LOOKUP_TOKEN`, `DNI_LOOKUP_URL`, `DNI_LOOKUP_TOKEN`. Pega los valores **sin comillas** ni saltos de línea; las URL llevan `{ruc}` / `{dni}`. Tras guardarlas hay que **volver a desplegar**.
+- Verifica en `/super/consulta` (estado y «Probar consulta» con el RUC público 20131312955). Cada negocio necesita la función SUNAT o el módulo «Consulta automática de RUC / DNI».
