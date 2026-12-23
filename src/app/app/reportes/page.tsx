@@ -17,10 +17,10 @@ export default function Reports() {
   const { data, error } = useLoad(() => api<Report>(`reports/${type}?${query}`, { timeout: 60_000 }), [type, query, lastSync]);
   const { busy, message, run } = useAction();
   const cell = (v: string | number | undefined, kind?: string) => (kind === 'money' && typeof v === 'number' ? money(v) : v);
-  const get = (format: 'xlsx' | 'pdf') => run(() => download(`reports/${type}?${query}&format=${format}`, `${type}-${from}-${to}.${format}`));
-  const snapshotOnly = type === 'valuation';
+  const get = (format: 'xlsx' | 'pdf' | 'csv') => run(() => download(`reports/${type}?${query}&format=${format}`, `${type}-${from}-${to}.${format}`));
+  const snapshotOnly = type === 'valuation' || type === 'inventory_lots';
   return (
-    <Page title="Reportes" actions={<><button className="btn" disabled={busy} onClick={() => get('xlsx')}>Excel</button><button className="btn" disabled={busy} onClick={() => get('pdf')}>PDF</button></>}>
+    <Page title="Reportes" actions={<><button className="btn" disabled={busy} onClick={() => get('xlsx')}>Excel</button><button className="btn" disabled={busy} onClick={() => get('csv')}>CSV</button><button className="btn" disabled={busy} onClick={() => get('pdf')}>PDF</button></>}>
       <div className="card grid3">
         <Field label="Reporte"><select value={type} onChange={(e) => setType(e.target.value as ReportType)}>{Object.entries(REPORTS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
         <Field label="Sucursal"><select value={branch} onChange={(e) => setBranch(e.target.value)}><option value="">Todas las mías</option>{view!.branches.filter((b) => user.branchIds.includes(b.id)).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></Field>

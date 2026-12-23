@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import { useStore } from '@/client/store';
 import { Dashboard } from '@/client/ui/Dashboard';
 import { Empty, Page } from '@/client/ui/kit';
+import { Onboarding } from '@/client/ui/Onboarding';
 import { buildItems, ExpiryTag } from '@/client/ui/products';
 import { computeAlerts } from '@/shared/alerts';
 import { alertSwitches, expiryDaysFor } from '@/shared/snapshot';
@@ -43,6 +44,7 @@ export default function Home() {
     <Page title="Inicio" actions={user.branchIds.length > 1 && (
       <label className="check"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> Todas mis sucursales</label>
     )}>
+      <Onboarding />
       <div className="row">
         {can('pos.sell') && m.pos && <a className="btn primary big" href="/app/pos">🛒 Nueva venta</a>}
         {can('cash.operate') && m.cash && !s.cashSession && <a className="btn big" href="/app/caja?abrir=1">💵 Abrir caja</a>}

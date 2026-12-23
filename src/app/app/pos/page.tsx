@@ -218,7 +218,7 @@ export default function Pos() {
               <button type="button" className="btn" aria-pressed={tier === 'WHOLESALE'} onClick={() => setTier('WHOLESALE')}>Mayor / caja</button>
             </div>
           )}
-          <ProductPicker onPick={add} autoFocus />
+          <ProductPicker onPick={add} autoFocus filters />
           {!cart.length && <p className="empty">Escanea o busca un producto para empezar.</p>}
           <ul className="cart">
             {cart.map((l, i) => {

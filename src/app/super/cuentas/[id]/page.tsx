@@ -3,6 +3,7 @@ import { accountDetail } from '@/server/platform';
 import { BUSINESS_TYPES } from '@/shared/attributes';
 import { FEATURE_LABELS } from '@/shared/features';
 import { MODULE_DEFS, MODULE_KEYS } from '@/shared/modules';
+import { planSummary } from '@/shared/plan';
 import { ROLE_LABELS } from '@/shared/permissions';
 import { ActionForm } from '../../ActionForm';
 import { SupportForm } from '../../SupportForm';
@@ -24,6 +25,17 @@ export default async function Account({ params }: { params: Promise<{ id: string
         <h1>{a.name} <span className={`tag ${STATUS[a.status][0]}`}>{STATUS[a.status][1]}</span></h1>
         {a.status === 'ACTIVE' && <SupportForm tenantId={a.id} name={a.name} />}
       </div>
+      {!deleted && (() => {
+        const plan = planSummary(a.features);
+        return (
+          <section className="card stack">
+            <h2>Estado de la cuenta</h2>
+            <p>{STATUS[a.status][1]} · {users.filter((u) => u.active).length} de {a.features.maxUsers} usuarios activos · {plan.modulesOn} de {plan.modulesTotal} módulos activos</p>
+            <p className="muted">Funciones activas: {plan.functions.filter((f) => f.on).map((f) => f.label).join(', ') || 'ninguna'}. Módulos: {plan.modules.filter((m) => m.on).map((m) => m.label).join(', ') || 'ninguno'}.</p>
+            <p className="muted">{plan.limits.map((l) => `${l.label}: ${l.value}`).join(' · ')}</p>
+          </section>
+        );
+      })()}
       <div className="cards wide">
         <section className="card stack">
           <h2>Funciones y límites</h2>

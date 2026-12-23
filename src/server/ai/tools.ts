@@ -2,9 +2,11 @@ import type Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
 import { computeAlerts } from '@/shared/alerts';
 import type { AttributeValues } from '@/shared/attributes';
+import { expiryQuery } from '@/shared/expiry-query';
 import { alertSwitches, variantLabel } from '@/shared/snapshot';
 import type { Ctx } from '../context';
 import { withTenant, type Tx } from '../db';
+import { readExpiryAlerts } from '../domain/admin';
 import { readSettings } from '../domain/queries';
 
 const MAX_ROWS = 40;
@@ -16,8 +18,8 @@ const branchProp = { type: 'string', description: 'Nombre o código de sucursal.
 export const TOOLS: Anthropic.Tool[] = [
   { name: 'buscar_stock', description: 'Busca productos por nombre, marca, atributo (talla, color...), SKU o código y devuelve precio y stock por sucursal y lote.',
     input_schema: object({ texto: { type: 'string', description: 'Palabras a buscar; todas deben coincidir' }, sucursal: branchProp }, ['texto', 'sucursal']) },
-  { name: 'vencimientos', description: 'Lista lotes vencidos o por vencer con existencias.',
-    input_schema: object({ estado: { type: 'string', enum: ['vencidos', 'por_vencer'] }, dias: { type: 'integer', description: 'Días de anticipación para por_vencer; 0 = configuración del negocio' }, sucursal: branchProp }, ['estado', 'dias', 'sucursal']) },
+  { name: 'vencimientos', description: 'Lista lotes vencidos o por vencer con existencias, con el desglose de ambos. Cada producto usa su propio aviso de vencimiento si lo tiene, o el del negocio. Solo informa las alertas que la cuenta tiene activadas.',
+    input_schema: object({ estado: { type: 'string', enum: ['vencidos', 'por_vencer'] }, dias: { type: 'integer', description: 'Días de anticipación SOLO si el usuario pide un rango concreto (p. ej. "en los próximos 10 días"); 0 = aviso propio de cada producto o, si no tiene, el del negocio' }, sucursal: branchProp }, ['estado', 'dias', 'sucursal']) },
   { name: 'bajo_stock', description: 'Lista productos cuyo stock está en o por debajo del mínimo configurado.', input_schema: object({ sucursal: branchProp }, ['sucursal']) },
   { name: 'sucursales', description: 'Lista las sucursales del negocio.', input_schema: object({}, []) },
 ];
@@ -38,7 +40,7 @@ async function load(tx: Tx, ctx: Ctx, branchText: string) {
   const branches = q ? all.filter((b) => fold(b.name).includes(q) || fold(b.code) === q) : all;
   const rows = await tx.variant.findMany({ where: { tenantId, active: true, product: { active: true } }, include: { product: true } });
   const variants = rows.map((v) => ({
-    id: v.id, sku: v.sku, barcode: v.barcode, price: Number(v.price), minStock: Number(v.minStock), tracksExpiry: v.product.tracksExpiry, active: true,
+    id: v.id, productId: v.productId, sku: v.sku, barcode: v.barcode, price: Number(v.price), minStock: Number(v.minStock), tracksExpiry: v.product.tracksExpiry, active: true,
     label: variantLabel(v.product, { attributes: v.attributes as AttributeValues }),
     search: fold([v.product.name, v.product.brand, v.sku, v.barcode, ...Object.values({ ...(v.product.attributes as object), ...(v.attributes as object) })].join(' ')),
   }));
@@ -53,6 +55,8 @@ export async function runTool(ctx: Ctx, name: string, input: unknown): Promise<{
   const parsed = schema?.safeParse(input);
   if (!parsed?.success) return { content: 'Herramienta o parámetros no válidos', isError: true };
   const args = parsed.data as { texto?: string; sucursal?: string; estado?: string; dias?: number };
+  // Los avisos propios se leen fuera de la transacción de solo lectura: si falta su tabla, se usan los días del negocio.
+  const ownDays = name === 'vencimientos' ? await readExpiryAlerts(ctx) : {};
   // La base de datos rechaza cualquier escritura dentro de esta transacción.
   const data = await withTenant(ctx.tenantId, async (tx) => {
     const d = await load(tx, ctx, args.sucursal ?? '');
@@ -81,8 +85,12 @@ export async function runTool(ctx: Ctx, name: string, input: unknown): Promise<{
     }
     const settings = await readSettings(tx, ctx);
     const switches = alertSwitches(ctx.features, settings);
-    const alerts = computeAlerts({ ...d, branchIds: d.branches.map((b) => b.id), switches: { ...switches, expired: true, expiring: true, lowStock: true, daysAhead: args.dias || switches.daysAhead } });
-    const list = name === 'bajo_stock' ? alerts.lowStock : args.estado === 'vencidos' ? alerts.expired : alerts.expiring;
+    if (name === 'vencimientos') {
+      const r = expiryQuery({ ...d, branchIds: d.branches.map((b) => b.id), switches, ownDays, estado: args.estado === 'vencidos' ? 'vencidos' : 'por_vencer', dias: args.dias ?? 0 });
+      return { ...r, items: r.items.slice(0, MAX_ROWS).map(({ variantId: _v, branchId, ...rest }) => ({ ...rest, sucursal: branchName.get(branchId) })) };
+    }
+    const alerts = computeAlerts({ ...d, branchIds: d.branches.map((b) => b.id), switches: { ...switches, expired: true, expiring: true, lowStock: true } });
+    const list = alerts.lowStock;
     return { total: list.length, items: list.slice(0, MAX_ROWS).map(({ variantId: _v, branchId, ...rest }) => ({ ...rest, sucursal: branchName.get(branchId) })) };
   }, { readOnly: true });
   return { content: JSON.stringify(data), isError: false };

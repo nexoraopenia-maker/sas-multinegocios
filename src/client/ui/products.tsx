@@ -1,6 +1,7 @@
 'use client';
 import { useMemo, useRef, useState } from 'react';
 import { brandText, codeTail, expiryNotice, fold, lookalikeIds, matchRank, stockLevel, traitValues } from '@/shared/catalog-display';
+import { BRAND_NONE, brandOptions, buildExpiryIndex, EXPIRY_STATES, filterByCatalog, hasFilter, NO_FILTER, rotationHint, type CatalogFilter, type ExpiryInfo, type ExpiryState } from '@/shared/catalog-filters';
 import { round3 } from '@/shared/money';
 import { nextExpiry, todayISO } from '@/shared/stock';
 import { cleanScan, looksLikeBarcode, matchCode } from '@/shared/scan';
@@ -53,6 +54,43 @@ export function ExpiryTag({ expiresAt, daysAhead, show = { expired: true, soon: 
   return notice && (notice.level === 'expired' ? show.expired : show.soon) ? <span className={`tag expiry ${notice.level === 'expired' ? 'danger' : 'warn'}`}>{notice.text}</span> : null;
 }
 
+/** Sugerencia visual «Rotación sugerida» para lotes por vencer. No cambia precios ni aplica descuentos. */
+export function RotationTag({ info }: { info?: ExpiryInfo }) {
+  const hint = rotationHint(info);
+  return hint ? <span className="tag warn rotation" title={hint.title}>{hint.text}</span> : null;
+}
+
+/** Filtros de catálogo listos para usar: índice de vencimientos (una vez por pantalla) y marcas del negocio. */
+export function useCatalogFilter(view: Snapshot | null, branchId: string) {
+  const [filter, setFilter] = useState<CatalogFilter>(NO_FILTER);
+  const index = useMemo(() => (view ? buildExpiryIndex(view, branchId) : new Map<string, ExpiryInfo>()), [view, branchId]);
+  return { filter, setFilter, index };
+}
+
+/** Marca, categoría y estado de vencimiento. El estado solo se ofrece si alguna alerta de vencimiento está activa. */
+export function CatalogFilterBar({ view, filter, onChange, showExpiry, categories = true }: {
+  view: Snapshot; filter: CatalogFilter; onChange: (f: CatalogFilter) => void; showExpiry: { expired: boolean; expiring: boolean } | false; categories?: boolean;
+}) {
+  const { brands, withoutBrand } = brandOptions(view.products);
+  const states = (Object.keys(EXPIRY_STATES) as ExpiryState[]).filter((k) => (k === 'expired' ? showExpiry && showExpiry.expired : k === 'soon' ? showExpiry && showExpiry.expiring : !!showExpiry));
+  return (
+    <div className="row filter-bar" role="group" aria-label="Filtros del catálogo">
+      <select value={filter.brand} onChange={(e) => onChange({ ...filter, brand: e.target.value })} aria-label="Marca">
+        <option value="">Todas las marcas</option>
+        {brands.map((b) => <option key={b.key} value={b.key}>{b.label} ({b.count})</option>)}
+        {withoutBrand > 0 && <option value={BRAND_NONE}>Sin marca ({withoutBrand})</option>}
+      </select>
+      {categories && <select value={filter.category} onChange={(e) => onChange({ ...filter, category: e.target.value })} aria-label="Categoría filtro">
+        <option value="">Todas las categorías</option>{view.categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+      </select>}
+      {showExpiry && states.length > 0 && <select value={filter.expiry} onChange={(e) => onChange({ ...filter, expiry: e.target.value as CatalogFilter['expiry'] })} aria-label="Estado de vencimiento">
+        <option value="">Cualquier vencimiento</option>{states.map((k) => <option key={k} value={k}>{EXPIRY_STATES[k]}</option>)}
+      </select>}
+      {hasFilter(filter) && <button type="button" className="btn ghost" onClick={() => onChange(NO_FILTER)}>Quitar filtros</button>}
+    </div>
+  );
+}
+
 /** Lote que vence primero con existencias en la sucursal, solo para productos que controlan vencimiento. */
 export const expiryOf = (view: Snapshot, branchId: string, item: Item) => (item.product.tracksExpiry ? nextExpiry(view.lots, view.balances, branchId, item.variant.id)?.expiresAt ?? null : null);
 
@@ -88,14 +126,18 @@ export const findByCode = (items: Item[], code: string) => {
 };
 
 /** Búsqueda manual, lector físico (escribe y pulsa Enter) o cámara. */
-export function ProductPicker({ onPick, onlyActive = true, autoFocus = false }: { onPick: (item: Item) => void; onlyActive?: boolean; autoFocus?: boolean }) {
+export function ProductPicker({ onPick, onlyActive = true, autoFocus = false, filters = false }: { onPick: (item: Item) => void; onlyActive?: boolean; autoFocus?: boolean; /** Ofrece filtros de marca, categoría y vencimiento. */ filters?: boolean }) {
   const { view, branchId, can, user } = useStore();
   const { items } = useItems();
   const sw = view ? alertSwitches(user.features, view.settings) : null;
   const [query, setQuery] = useState('');
   const [missing, setMissing] = useState('');
-  const pool = onlyActive ? items.filter((i) => i.variant.active && i.product.active) : items;
-  const all = query.trim() ? rankItems(findItems(pool, query), query) : [];
+  const { filter, setFilter, index: expiryIndex } = useCatalogFilter(view, branchId);
+  const [open, setOpen] = useState(false);
+  const base = onlyActive ? items.filter((i) => i.variant.active && i.product.active) : items;
+  // Los filtros acotan la búsqueda (también por código); sin texto, listan lo que cumple los filtros.
+  const pool = filters ? filterByCatalog(base, filter, expiryIndex) : base;
+  const all = query.trim() ? rankItems(findItems(pool, query), query) : filters && hasFilter(filter) ? pool : [];
   const results = all.slice(0, MAX_RESULTS);
   const similar = lookalikeIds(results.map((i) => ({ id: i.variant.id, name: i.product.name, brand: i.product.brand, traits: traitsOf(i) })));
 
@@ -134,7 +176,9 @@ export function ProductPicker({ onPick, onlyActive = true, autoFocus = false }: 
           }}
         />
         <ScanButton onCode={byCode} onSearch={search} keepOpen />
+        {filters && <button type="button" className="btn" aria-expanded={open} onClick={() => setOpen(!open)}>Filtros{hasFilter(filter) ? ' ●' : ''}</button>}
       </div>
+      {filters && open && view && <CatalogFilterBar view={view} filter={filter} onChange={setFilter} showExpiry={sw && (sw.expired || sw.expiring) && view.products.some((p) => p.tracksExpiry) ? { expired: sw.expired, expiring: sw.expiring } : false} />}
       {missing && <p className="msg error">{missing}</p>}
       {results.length > 0 && view && (
         <>
@@ -147,6 +191,7 @@ export function ProductPicker({ onPick, onlyActive = true, autoFocus = false }: 
                     <span className="res-main">
                       <ItemTitle item={i} />
                       <ExpiryTag expiresAt={expiryOf(view, branchId, i)} daysAhead={expiryDaysFor(view, i.product.id)} show={{ expired: !!sw?.expired, soon: !!sw?.expiring }} />
+                      {sw?.expiring && <RotationTag info={expiryIndex.get(i.variant.id)} />}
                       <small>SKU {i.variant.sku}{i.category ? ` · ${i.category}` : ''}{similar.has(i.variant.id) ? ` · Cód. ${codeTail(i.variant.barcode)}` : ''}</small>
                       {detailOf(i) && <small>{detailOf(i)}</small>}
                     </span>

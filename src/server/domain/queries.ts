@@ -1,4 +1,8 @@
+import { AUDIT_ACTION_KEYS, AUDIT_ACTIONS, auditActor, describeAudit, type AuditEntry } from '@/shared/audit-view';
+import { PENDING_FISCAL, reconcile, summarizePayments, type CashSummary } from '@/shared/cash-summary';
+import { receiptNumber } from '@/shared/codes';
 import { DOC_TYPE_LABELS, formatDocNumber } from '@/shared/fiscal-docs';
+import { round2 } from '@/shared/money';
 import { readAddresses, readExpiryAlerts, readLogo, readPhones } from './admin';
 import type { AttributeDef, AttributeValues } from '@/shared/attributes';
 import { DEFAULT_LABEL, type LabelFormat, type Snapshot, type SettingsDto } from '@/shared/snapshot';
@@ -201,6 +205,64 @@ export async function cashSessions(ctx: Ctx, f: RangeFilter) {
     }
     return out;
   });
+}
+
+/**
+ * Resumen de un turno de caja: esperado, contado y diferencia por medio de pago, pagos mixtos, abonos, ventas anuladas
+ * y comprobantes electrónicos pendientes. Una caja abierta solo la ve quien puede revisar cajas (arqueo ciego).
+ */
+export async function cashSummary(ctx: Ctx, id: string): Promise<CashSummary> {
+  need(ctx, 'cash.operate');
+  return withTenant(ctx.tenantId, async (tx) => {
+    const s = await tx.cashSession.findFirst({ where: { tenantId: ctx.tenantId, id } });
+    if (!s) throw notFound('Caja');
+    needBranch(ctx, s.branchId);
+    const reviewer = ctx.permissions.has('cash.review');
+    if (s.userId !== ctx.userId && !reviewer) throw forbidden('La caja pertenece a otro usuario');
+    if (!s.closedAt && !reviewer) throw forbidden('El resumen de una caja abierta solo lo ve quien revisa cajas');
+    const expected = (s.expected as Record<string, number> | null) ?? await expectedTotals(tx, ctx, s.id, Number(s.openingAmount));
+    const counted = s.counted as Record<string, number> | null;
+    const pays = await tx.payment.findMany({ where: { tenantId: ctx.tenantId, cashSessionId: s.id }, select: { saleId: true, method: true, amount: true, collection: true } });
+    const sales = await tx.sale.findMany({ where: { tenantId: ctx.tenantId, cashSessionId: s.id }, select: { id: true, series: true, number: true, total: true, status: true } });
+    const live = sales.filter((x) => x.status === 'COMPLETED');
+    const voided = sales.filter((x) => x.status === 'VOIDED');
+    const liveIds = new Set(live.map((x) => x.id));
+    const docs = sales.length
+      ? await tx.electronicDocument.findMany({
+          where: { tenantId: ctx.tenantId, saleId: { in: sales.map((x) => x.id) }, status: { in: [...PENDING_FISCAL, 'REJECTED'] } },
+          select: { saleId: true, docType: true, series: true, number: true, status: true }, orderBy: { createdAt: 'asc' }, take: 200,
+        })
+      : [];
+    const sale = new Map(sales.map((x) => [x.id, x]));
+    const rec = reconcile(expected, counted);
+    return {
+      sessionId: s.id, closed: !!s.closedAt, methods: rec.methods, difference: rec.difference,
+      payments: summarizePayments(pays.filter((p) => p.collection || Number(p.amount) < 0 || liveIds.has(p.saleId)).map((p) => ({ saleId: p.saleId, method: p.method, amount: Number(p.amount), collection: p.collection }))),
+      sales: { count: live.length, total: round2(live.reduce((t, x) => t + Number(x.total), 0)), voided: { count: voided.length, total: round2(voided.reduce((t, x) => t + Number(x.total), 0)) } },
+      pendingDocuments: docs.map((d) => ({ label: d.series && d.number ? formatDocNumber(d.series, d.number) : receiptNumber(sale.get(d.saleId)?.series ?? '', sale.get(d.saleId)?.number ?? 0), type: d.docType, status: d.status })),
+    };
+  });
+}
+
+/** Auditoría de cambios sensibles del negocio (solo acciones de la lista y resumen por campo, nunca el JSON crudo). */
+export async function listAudit(ctx: Ctx, f: { from?: string; to?: string; action?: string }): Promise<AuditEntry[]> {
+  need(ctx, 'audit.view');
+  const range = dateRange(f, 30);
+  const actions = f.action && AUDIT_ACTION_KEYS.includes(f.action) ? [f.action] : AUDIT_ACTION_KEYS;
+  return withTenant(ctx.tenantId, async (tx) => {
+    const rows = await tx.auditLog.findMany({
+      where: { tenantId: ctx.tenantId, action: { in: actions }, createdAt: { gte: range.gte, lte: range.lte } },
+      orderBy: { createdAt: 'desc' }, take: 500,
+    });
+    return rows.map((r) => {
+      const data = (r.data ?? {}) as Record<string, unknown>;
+      return {
+        id: String(r.id), at: r.createdAt.toISOString(), action: r.action, label: AUDIT_ACTIONS[r.action] ?? r.action,
+        actor: auditActor(r.actorEmail, r.action === 'account.features', data.support === true), summary: describeAudit(r.action, r.data),
+        entity: r.entity, entityId: r.entityId,
+      };
+    });
+  }, { readOnly: true });
 }
 
 export async function reviewCash(ctx: Ctx, id: string) {

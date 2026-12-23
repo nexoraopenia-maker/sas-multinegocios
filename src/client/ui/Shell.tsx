@@ -29,6 +29,7 @@ const NAV: NavItem[] = [
   { href: '/app/importaciones', label: 'Importaciones', icon: '🚢', show: ['imports.manage'], module: 'imports' },
   { href: '/app/avisos', label: 'Avisos', icon: '🔔', show: ['notices.review'] },
   { href: '/app/reportes', label: 'Reportes', icon: '📊', show: ['reports.view'], module: 'reports' },
+  { href: '/app/auditoria', label: 'Auditoría', icon: '🔍', show: ['audit.view'], module: 'audit' },
   { href: '/app/agente', label: 'Asistente IA', icon: '🤖', show: ['agent.use'], feature: 'aiAgent' },
   { href: '/app/config', label: 'Configuración', icon: '⚙️', show: ['settings.manage'] },
 ];

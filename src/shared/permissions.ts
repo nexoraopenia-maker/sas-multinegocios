@@ -13,7 +13,7 @@ export const PERMISSIONS = [
   'pos.sell', 'pos.discount', 'sale.void', 'sale.return',
   'cash.operate', 'cash.review',
   'reports.view', 'alerts.view', 'agent.use', 'notices.review',
-  'credit.sell', 'credit.collect', 'credit.override', 'finance.view', 'imports.manage', 'prices.view', 'restock.log',
+  'credit.sell', 'credit.collect', 'credit.override', 'finance.view', 'imports.manage', 'prices.view', 'restock.log', 'audit.view',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 

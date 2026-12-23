@@ -1,9 +1,18 @@
 import ExcelJS from 'exceljs';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
+import { safeCell, toCsv, type Cell } from '@/shared/csv';
 import type { Report } from '@/shared/reports';
 
 /** Evita que un texto se interprete como fórmula al abrir el archivo en una hoja de cálculo. */
-const safe = (v: string | number | undefined) => (typeof v === 'string' && /^[=+\-@\t\r]/.test(v) ? `'${v}` : v ?? '');
+const safe = safeCell;
+
+/** CSV del reporte: título, periodo, columnas, filas y total. Los textos se neutralizan contra fórmulas. */
+export function toCsvReport(report: Report) {
+  const rows: Cell[][] = [[report.title], [report.subtitle], [], report.columns.map((c) => c.label)];
+  for (const row of report.rows) rows.push(report.columns.map((c) => row[c.key]));
+  if (report.totals) rows.push(report.columns.map((c, i) => (i === 0 ? 'Total' : report.totals![c.key] ?? '')));
+  return Buffer.from(toCsv(rows), 'utf8');
+}
 
 export async function toXlsx(report: Report) {
   const wb = new ExcelJS.Workbook();

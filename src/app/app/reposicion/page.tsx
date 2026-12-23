@@ -4,6 +4,8 @@ import { useStore } from '@/client/store';
 import { Empty, Field, Notice, Page, useAction } from '@/client/ui/kit';
 import { ProductPicker, stockOf, useItems } from '@/client/ui/products';
 import { round3 } from '@/shared/money';
+import { RESTOCK_REASON_LABELS, suggestRestock } from '@/shared/restock-suggest';
+import { expiryDaysFor } from '@/shared/snapshot';
 import { todayISO } from '@/shared/stock';
 
 const n = (v: string) => Number(v.replace(',', '.')) || 0;
@@ -32,13 +34,16 @@ export default function Restock() {
   const restockedToday = new Set((s.restocked ?? []).filter((r) => r.branchId === branchId && todayISO(new Date(r.at)) === today).map((r) => r.variantId));
   const canWaste = can('stock.adjust.request') && user.features.modules.adjustments;
 
-  // Productos del piso de venta en o bajo su mínimo, con lo que hay en la bodega elegida.
-  const needed = items.filter((i) => i.variant.active && i.product.active && i.variant.minStock > 0).map((i) => {
-    const here = stockOf(s, branchId, i.variant.id);
-    const there = source ? stockOf(s, source, i.variant.id) : 0;
-    return { ...i, here, there, suggest: Math.max(0, Math.min(there, round3(i.variant.minStock * 2 - here))) };
-  }).filter((i) => i.here <= i.variant.minStock).sort((a, b) => a.here - b.here);
+  // Reposición sugerida: stock vendible (sin vencidos) contra el mínimo, con lo próximo a vencer y lo que hay en el origen.
+  const needed = suggestRestock({
+    variants: items.filter((i) => i.variant.active && i.product.active).map((i) => ({ id: i.variant.id, productId: i.product.id, minStock: i.variant.minStock, tracksExpiry: i.product.tracksExpiry })),
+    balances: s.balances, lots: s.lots, branchId, sourceBranchId: source || undefined, daysFor: (productId) => expiryDaysFor(s, productId),
+  }).flatMap((r) => { const item = byId.get(r.variantId); return item ? [{ ...item, ...r }] : []; });
 
+  const reasonTags = (i: (typeof needed)[number]) => (
+    <span className="row">{i.reasons.map((r) => <span key={r} className={`tag ${r === 'low' || r === 'projected' ? 'warn' : 'danger'}`}>{RESTOCK_REASON_LABELS[r]}</span>)}
+      {i.expiring > 0 && <span className="tag warn" title="Lotes dentro de sus días de aviso de vencimiento">{i.expiring} por vencer</span>}</span>
+  );
   const fill = () => setLines(Object.fromEntries(needed.filter((i) => i.suggest > 0).map((i) => [i.variant.id, String(i.suggest)])));
 
   return (
@@ -54,17 +59,17 @@ export default function Restock() {
             <h2>Reponer {name(branchId)}</h2>
             <Field label="Sacar de"><select value={source} onChange={(e) => { setFrom(e.target.value); setLines({}); }}>{others.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></Field>
             <div className="row between">
-              <b>{needed.length} producto(s) en o bajo su mínimo</b>
+              <b>{needed.length} producto(s) por reponer</b>
               {needed.some((i) => i.suggest > 0) && <button className="btn" onClick={fill}>Pedir lo sugerido</button>}
             </div>
             {needed.slice(0, 40).map((i) => (
               <div key={i.variant.id} className="row between">
-                <span className="grow">{i.label}<small>Aquí {i.here} (mínimo {i.variant.minStock}) · en {name(source)}: {i.there}{i.there <= 0 ? ' · sin stock' : ''}</small></span>
+                <span className="grow">{i.label}<small>Aquí {i.here}{i.expired > 0 ? ` (${i.expired} vencido)` : ''} (mínimo {i.variant.minStock}) · en {name(source)}: {i.there}{i.there <= 0 ? ' · sin stock vendible' : ''}</small>{reasonTags(i)}</span>
                 <input className="qty" inputMode="decimal" aria-label={`Cantidad de ${i.label}`} value={lines[i.variant.id] ?? ''} placeholder={String(i.suggest || 0)}
                   onChange={(e) => setLines({ ...lines, [i.variant.id]: e.target.value })} />
               </div>
             ))}
-            {!needed.length && <Empty>Nada bajo el mínimo. Escanea un producto para pedirlo igual.</Empty>}
+            {!needed.length && <Empty>Nada por reponer. Escanea un producto para pedirlo igual.</Empty>}
             <ProductPicker onPick={(i) => setLines({ ...lines, [i.variant.id]: lines[i.variant.id] ?? '1' })} />
             {Object.keys(lines).filter((id) => !needed.some((x) => x.variant.id === id)).map((id) => (
               <div key={id} className="row between"><span className="grow">{byId.get(id)?.label}<small>En {name(source)}: {stockOf(s, source, id)}</small></span>
@@ -97,10 +102,10 @@ export default function Restock() {
                 <label className="check grow">
                   <input type="checkbox" disabled={already} checked={qty !== undefined} onChange={(e) => {
                     const next = { ...done };
-                    if (e.target.checked) next[i.variant.id] = String(Math.max(1, round3(i.variant.minStock * 2 - i.here))); else delete next[i.variant.id];
+                    if (e.target.checked) next[i.variant.id] = String(Math.max(1, round3(i.variant.minStock * 2 - i.usable))); else delete next[i.variant.id];
                     setDone(next);
                   }} />
-                  <span>{i.label}<small>Aquí {i.here} (mínimo {i.variant.minStock}){already ? ' · repuesto hoy ✓' : ''}</small></span>
+                  <span>{i.label}<small>Aquí {i.here}{i.expired > 0 ? ` (${i.expired} vencido)` : ''} (mínimo {i.variant.minStock}){already ? ' · repuesto hoy ✓' : ''}</small>{reasonTags(i)}</span>
                 </label>
                 {qty !== undefined && <input className="qty" inputMode="decimal" aria-label={`Cantidad repuesta de ${i.label}`} value={qty} onChange={(e) => setDone({ ...done, [i.variant.id]: e.target.value })} />}
               </div>

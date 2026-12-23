@@ -89,22 +89,29 @@ async function freshCode(tx: Tx, tenantId: string, field: 'sku' | 'barcode', mak
   throw new AppError('No se pudo generar un código único');
 }
 
+export type ExpiryAlertResult = 'saved' | 'unchanged' | 'unavailable';
+
 /**
- * Guarda los días de aviso propios del producto. Sin control de vencimiento no hay override (se quita el que hubiera).
- * Va dentro de `optional`: si aún no se aplicó la migración, el producto se guarda igual con el valor del negocio.
+ * Fija (o quita con `null`) el aviso de vencimiento propio de un producto. Va dentro de `optional`: si aún no se
+ * aplicó la migración devuelve `unavailable` y el producto sigue con el valor del negocio, sin romper nada.
  */
+export async function setExpiryAlertDaysTx(tx: Tx, ctx: Ctx, productId: string, name: string, days: number | null): Promise<ExpiryAlertResult> {
+  return optional<ExpiryAlertResult>(tx, async () => {
+    const key = { tenantId: ctx.tenantId, productId };
+    const current = (await tx.productExpiryAlert.findUnique({ where: { tenantId_productId: key } }))?.days ?? null;
+    if (current === days) return 'unchanged';
+    if (days === null) await tx.productExpiryAlert.deleteMany({ where: key });
+    else await tx.productExpiryAlert.upsert({ where: { tenantId_productId: key }, create: { ...key, days }, update: { days } });
+    await audit(tx, ctx, 'product.expiry_alert', 'Product', productId, { from: current, to: days, name });
+    return 'saved';
+  }, 'unavailable');
+}
+
+/** Guarda los días de aviso propios del producto. Sin control de vencimiento no hay override (se quita el que hubiera). */
 async function saveExpiryAlertDays(tx: Tx, ctx: Ctx, productId: string, input: ProductInput, wasTracking: boolean) {
   const touched = input.expiryAlertDays !== undefined || (wasTracking && !input.tracksExpiry);
   if (!touched) return;
-  const wants = input.tracksExpiry ? input.expiryAlertDays ?? null : null;
-  await optional(tx, async () => {
-    const key = { tenantId: ctx.tenantId, productId };
-    const current = (await tx.productExpiryAlert.findUnique({ where: { tenantId_productId: key } }))?.days ?? null;
-    if (current === wants) return;
-    if (wants === null) await tx.productExpiryAlert.deleteMany({ where: key });
-    else await tx.productExpiryAlert.upsert({ where: { tenantId_productId: key }, create: { ...key, days: wants }, update: { days: wants } });
-    await audit(tx, ctx, 'product.expiry_alert', 'Product', productId, { from: current, to: wants, name: input.name });
-  }, undefined);
+  await setExpiryAlertDaysTx(tx, ctx, productId, input.name, input.tracksExpiry ? input.expiryAlertDays ?? null : null);
 }
 
 export async function saveProductTx(tx: Tx, ctx: Ctx, input: ProductInput) {
@@ -140,6 +147,8 @@ export async function saveProductTx(tx: Tx, ctx: Ctx, input: ProductInput) {
     throw new AppError('Hay códigos repetidos entre las variantes');
   }
   const ids: string[] = [];
+  const variantChanges: string[] = [];
+  let initialUnits = 0;
   for (const [i, v] of input.variants.entries()) {
     const current = v.id ? existing?.variants.find((x) => x.id === v.id) : undefined;
     if (v.id && !current) throw notFound('Variante');
@@ -160,6 +169,11 @@ export async function saveProductTx(tx: Tx, ctx: Ctx, input: ProductInput) {
       needModule(ctx, 'wholesale');
       need(ctx, 'prices.manage');
       if (wholesale.wholesalePrice !== null && wholesale.wholesalePrice > v.price) throw new AppError('El precio por mayor no puede superar el precio unitario');
+    }
+    if (current) {
+      if (Number(current.minStock) !== v.minStock) variantChanges.push(`${sku}: stock mínimo ${Number(current.minStock)} → ${v.minStock}`);
+      if (current.active !== v.active) variantChanges.push(`${sku}: ${v.active ? 'activada' : 'desactivada'}`);
+      if (current.sku !== sku || current.barcode !== barcode) variantChanges.push(`${sku}: cambió el código`);
     }
     const row = { sku, barcode, attributes: variantAttrs[i], price: v.price, ...(wholesaleChanged ? wholesale : {}), minStock: v.minStock, active: v.active, ...(v.cost !== undefined ? { cost: v.cost } : {}) };
     const saved = current
@@ -188,11 +202,25 @@ export async function saveProductTx(tx: Tx, ctx: Ctx, input: ProductInput) {
         });
         lotId = lot.id;
       }
+      initialUnits += v.initialStock;
       await addMovements(tx, ctx, [{
         branchId: input.branchId, variantId: saved.id, lotId, type: 'INITIAL', quantity: v.initialStock,
         unitCost: v.cost ?? 0, reason: 'Stock inicial', refType: 'product', refId: product.id, occurredAt: new Date(),
       }]);
     }
+  }
+  if (!existing) {
+    await audit(tx, ctx, 'product.create', 'Product', product.id, { name: input.name, brand: input.brand, category: category.name, variants: ids.length, initialUnits });
+  } else {
+    const changes = [
+      existing.name !== input.name && `nombre: ${existing.name} → ${input.name}`,
+      existing.brand !== input.brand && `marca: ${existing.brand || '—'} → ${input.brand || '—'}`,
+      existing.categoryId !== category.id && `categoría → ${category.name}`,
+      existing.tracksExpiry !== input.tracksExpiry && `control de vencimiento: ${input.tracksExpiry ? 'activado' : 'desactivado'}`,
+      existing.active !== input.active && `producto ${input.active ? 'activado' : 'desactivado'}`,
+      ...variantChanges,
+    ].filter((c): c is string => !!c);
+    if (changes.length) await audit(tx, ctx, 'product.update', 'Product', product.id, { name: input.name, changes });
   }
   return { id: product.id, variantIds: ids };
 }

@@ -168,3 +168,13 @@ Un equipo sin conexión se entera de una suspensión la próxima vez que se cone
 3. En cada variante nueva indica **Vence** y, si quieres, **Lote**, junto con el **stock inicial**. Sin stock inicial déjalos vacíos: el sistema avisa si los llenas sin cantidad.
 4. Al editar el producto ves sus lotes con existencias. Para agregar stock con otra fecha usa **Ingreso**.
 5. El aviso aparece en Inicio (vencidos / por vencer), Inventario y Vender, también sin conexión.
+
+## Filtros, etiquetas, caja, auditoría y reportes (2026-12-23)
+- **Filtros:** en Inventario y en Vender (botón «Filtros») elige marca, categoría y estado de vencimiento (vigente, por vencer, vencido). «Rotación sugerida» marca los lotes por vencer: es solo una ayuda, no cambia el precio.
+- **Carga masiva:** la plantilla incluye `marca`, `lote`, `vence` y `aviso_vencimiento` (3, 7, 15, 30, 60 o 90 días; vacío = el del negocio). Las advertencias no impiden importar; un error cancela todo el archivo y el reporte dice qué pasó con cada fila.
+- **Etiquetas:** pueden incluir marca y lote/vencimiento; también se descargan en CSV.
+- **Caja:** en «Resumen» de cada cierre (y en el turno abierto, para quien revisa cajas) ves efectivo, Yape, Plin, tarjeta y transferencia con su diferencia, los pagos mixtos, las anuladas y los comprobantes electrónicos pendientes.
+- **Reposición:** muestra lo agotado, lo que solo tiene stock vencido y lo que quedará bajo el mínimo cuando venza lo próximo a vencer.
+- **Auditoría** (si tu proveedor la activa): Menú → Auditoría. Anulaciones, cambios de precio, productos, ingresos de mercadería con lotes, ajustes, cierres de caja y módulos.
+- **Reportes:** además de Excel y PDF hay CSV, y nuevos reportes de ventas por categoría y por marca, kárdex del periodo e inventario por lote y vencimiento.
+- **Puesta en marcha:** en Inicio, un checklist corto para empezar. Puedes ocultarlo. En Configuración → Negocio ves qué funciones y módulos incluye tu cuenta.

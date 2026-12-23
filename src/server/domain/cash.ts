@@ -1,3 +1,4 @@
+import { reconcile } from '@/shared/cash-summary';
 import { money, round2 } from '@/shared/money';
 import { audit } from '../audit';
 import { needBranch, type Ctx } from '../context';
@@ -49,12 +50,13 @@ export const closeCash: Handler<'cash.close'> = async (tx, ctx, p, meta) => {
   const s = await loadOpen(tx, ctx, p.cashSessionId);
   const expected = await expectedTotals(tx, ctx, s.id, Number(s.openingAmount));
   const counted = p.counted as Record<string, number>;
-  const difference = round2(Object.keys(expected).reduce((sum, k) => sum + (counted[k] ?? 0) - expected[k], 0));
+  const rec = reconcile(expected, counted);
+  const difference = rec.difference ?? 0;
   await tx.cashSession.update({ where: { id: s.id }, data: { closedAt: meta.time, expected, counted, difference, notes: p.notes } });
-  const mismatched = Object.keys(expected).filter((k) => Math.abs((counted[k] ?? 0) - expected[k]) > 0.001);
+  const mismatched = rec.mismatched;
   if (mismatched.length) {
     await notice(tx, ctx.tenantId, 'CASH_REVIEW', `Cierre de caja con diferencia de ${money(difference)} (${mismatched.join(', ')})`, s.branchId, { cashSessionId: s.id });
   }
-  await audit(tx, ctx, 'cash.close', 'CashSession', s.id, { expected, counted, difference });
-  return { cashSessionId: s.id, expected, difference };
+  await audit(tx, ctx, 'cash.close', 'CashSession', s.id, { expected, counted, difference, mismatched });
+  return { cashSessionId: s.id, expected, difference, methods: rec.methods };
 };

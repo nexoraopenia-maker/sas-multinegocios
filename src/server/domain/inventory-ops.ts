@@ -30,6 +30,7 @@ export const stockIn: Handler<'stock.in'> = async (tx, ctx, p, meta) => {
   }
   const variants = await getVariants(tx, ctx, p.items.map((i) => i.variantId));
   const movements: MovementInput[] = [];
+  const lotLog: { code: string; expiresAt: string | null; created: boolean }[] = [];
   for (const item of p.items) {
     const v = variants.get(item.variantId);
     if (!v) throw notFound('Producto');
@@ -45,9 +46,11 @@ export const stockIn: Handler<'stock.in'> = async (tx, ctx, p, meta) => {
         const current = existing.expiresAt?.toISOString().slice(0, 10) ?? null;
         if (expiresAt && current && current !== expiresAt) throw new AppError(`El lote ${code} ya existe con vencimiento ${current}`);
         lotId = existing.id;
+        lotLog.push({ code, expiresAt: current, created: false });
       } else {
         if (tracks && !expiresAt) throw new AppError(`El lote ${code} es nuevo: indica su fecha de vencimiento`);
         lotId = (await tx.lot.create({ data: { tenantId: ctx.tenantId, variantId: v.id, code, expiresAt: expiresAt ? new Date(`${expiresAt}T00:00:00Z`) : null } })).id;
+        lotLog.push({ code, expiresAt: expiresAt ?? null, created: true });
       }
     }
     if (item.unitCost != null) {
@@ -65,6 +68,10 @@ export const stockIn: Handler<'stock.in'> = async (tx, ctx, p, meta) => {
     });
   }
   await addMovements(tx, ctx, movements);
+  await audit(tx, ctx, 'stock.in', 'Branch', p.branchId, {
+    branchId: p.branchId, reason: p.reason, lines: p.items.length, units: p.items.reduce((t, i) => t + i.quantity, 0),
+    lots: lotLog.filter((l) => l.created).slice(0, 30).map(({ code, expiresAt }) => ({ code, expiresAt })),
+  });
   if (scan) {
     // La condición sobre el estado impide que dos confirmaciones simultáneas usen el mismo respaldo.
     const marked = await tx.purchaseScan.updateMany({

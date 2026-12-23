@@ -8,6 +8,7 @@ import { scanPurchase } from '../ai/purchase-scan';
 import { changePassword, login, logout, SESSION_COOKIE, toSessionUser } from '../auth';
 import { endSupport } from '../support';
 import { withTenant } from '../db';
+import { need } from '../context';
 import { AppError, notFound } from '../errors';
 import * as admin from '../domain/admin';
 import { categoryInput, deleteProduct, productInput, saveCategory, saveProduct } from '../domain/catalog';
@@ -23,7 +24,7 @@ import { dispatchPending, documentFile, listDocuments, sendDocument } from '../d
 import { importOrderInput, listOrders, moveInput, moveOrder, saveOrder } from '../domain/imports';
 import { creditLimitInput, financeSummary, importsStatus, setCreditLimit } from '../domain/credit';
 import { dashboard } from '../reports/dashboard';
-import { toPdf, toXlsx } from '../reports/export';
+import { toCsvReport, toPdf, toXlsx } from '../reports/export';
 import { buildReport } from '../reports/reports';
 import { body, clientIp, type Route } from './http';
 
@@ -123,6 +124,7 @@ export const routes: Route[] = [
   { method: 'GET', path: 'sales/:id', module: 'pos', handler: async ({ ctx, params }) => q.saleDetail(ctx, params.id) },
   { method: 'GET', path: 'vouchers/:code', module: 'pos', handler: async ({ ctx, params }) => q.findVoucher(ctx, params.code) },
   { method: 'GET', path: 'cash', module: 'cash', handler: async ({ ctx, query }) => q.cashSessions(ctx, range.parse(query)) },
+  { method: 'GET', path: 'cash/:id/summary', module: 'cash', handler: async ({ ctx, params }) => q.cashSummary(ctx, params.id) },
   { method: 'POST', path: 'cash/:id/review', module: 'cash', handler: async ({ ctx, params }) => q.reviewCash(ctx, params.id) },
   { method: 'POST', path: 'customers/credit-limit', module: 'credit', handler: async ({ req, ctx }) => setCreditLimit(ctx, await body(req, creditLimitInput)) },
   { method: 'GET', path: 'finance/summary', module: 'finance', handler: async ({ ctx, query }) => financeSummary(ctx, z.object({ branchId: z.string().optional() }).parse(query).branchId) },
@@ -170,8 +172,15 @@ export const routes: Route[] = [
     if (!(params.type in REPORTS)) throw notFound('Reporte');
     const report = await buildReport(ctx, params.type as ReportType, range.parse(query));
     if (query.format === 'xlsx') return file(await toXlsx(report), XLSX, `${params.type}.xlsx`);
+    if (query.format === 'csv') return file(toCsvReport(report), 'text/csv; charset=utf-8', `${params.type}.csv`);
     if (query.format === 'pdf') return file(await toPdf(report), 'application/pdf', `${params.type}.pdf`);
     return report;
+  } },
+  { method: 'GET', path: 'audit', module: 'audit', handler: async ({ ctx, query }) => q.listAudit(ctx, z.object({ from: date, to: date, action: z.string().max(60).optional() }).parse(query)) },
+  // Puesta en marcha: solo cuenta si ya hubo alguna venta (no depende de ningún módulo).
+  { method: 'GET', path: 'onboarding', handler: async ({ ctx }) => {
+    need(ctx, 'settings.manage');
+    return withTenant(ctx.tenantId, async (tx) => ({ sales: (await tx.sale.findFirst({ where: { tenantId: ctx.tenantId }, select: { id: true } })) ? 1 : 0 }), { readOnly: true });
   } },
   { method: 'POST', path: 'agent', handler: async ({ req, ctx }) =>
     askAgent(ctx, (await body(req, z.object({ question: z.string().trim().min(2).max(600) }))).question) },

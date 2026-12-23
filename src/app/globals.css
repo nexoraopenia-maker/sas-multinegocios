@@ -157,6 +157,8 @@ input.qty { width: 100px; flex: none; text-align: right; }
 .labels { display: grid; gap: 2mm; overflow-x: auto; margin-top: 1rem; }
 .label { background: #fff; color: #000; border: 1px dashed #bbb; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1mm; padding: 1mm; overflow: hidden; font-size: 9px; text-align: center; break-inside: avoid; }
 .label .name { max-height: 2.4em; overflow: hidden; font-weight: 600; line-height: 1.2; } .label .code { max-width: 100%; min-height: 0; flex: 1; object-fit: contain; }
+.label .brand { font-size: 8px; letter-spacing: .02em; text-transform: uppercase; } .label .lot { font-size: 8px; }
+.filter-bar { gap: .4rem; flex-wrap: wrap; margin: .4rem 0; } .filter-bar select { min-width: 9rem; max-width: 100%; }
 
 /* SuperAdmin */
 .super nav a { text-decoration: none; font-weight: 600; padding: .4rem; }
@@ -187,3 +189,5 @@ input.qty { width: 100px; flex: none; text-align: right; }
   .receipt { border: 0; padding: 0; } .receipt.a4 { max-width: none; }
   .label { border: 0; }
 }
+ul.plain { list-style: none; padding: 0; margin: .4rem 0; display: grid; gap: .5rem; } ul.plain small { display: block; color: var(--muted, #667); }
+.onboarding ol { list-style: none; padding: 0; margin: 0; display: grid; gap: .5rem; } .onboarding li.done b { text-decoration: line-through; opacity: .6; }

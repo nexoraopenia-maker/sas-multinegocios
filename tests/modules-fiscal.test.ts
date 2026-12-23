@@ -35,7 +35,7 @@ describe('módulos controlados solo por el SuperAdmin', () => {
   it('los módulos existentes nacen activos y los nuevos, apagados', () => {
     const modules = parseFeatures({}).modules;
     expect(Object.fromEntries(MODULE_KEYS.map((k) => [k, modules[k]]))).toEqual(Object.fromEntries(MODULE_KEYS.map((k) => [k, MODULE_DEFS[k].on])));
-    expect(modules).toMatchObject({ pos: true, cash: true, reports: true, dashboard: false, purchaseScan: false, buyerLookup: false });
+    expect(modules).toMatchObject({ pos: true, cash: true, reports: true, dashboard: false, purchaseScan: false, buyerLookup: false, audit: false });
     // Cuentas anteriores, sin la clave en su JSON, conservan el comportamiento de siempre.
     expect(parseFeatures({ alertExpiry: true, multiBranch: true }).modules.pos).toBe(true);
   });
@@ -43,15 +43,15 @@ describe('módulos controlados solo por el SuperAdmin', () => {
   it('el servidor rechaza las rutas de un módulo deshabilitado y las permite al habilitarlo', async () => {
     const guarded: [ModuleKey, 'GET' | 'POST', string][] = [
       ['pos', 'GET', 'sales'], ['cash', 'GET', 'cash'], ['kardex', 'GET', 'inventory/kardex'], ['reports', 'GET', 'reports/valuation'],
-      ['bulkImport', 'GET', 'catalog/import-template'], ['stockIn', 'GET', 'purchases/check'], ['dashboard', 'GET', 'dashboard'], ['purchaseScan', 'POST', 'purchases/scan'],
+      ['bulkImport', 'GET', 'catalog/import-template'], ['stockIn', 'GET', 'purchases/check'], ['dashboard', 'GET', 'dashboard'], ['purchaseScan', 'POST', 'purchases/scan'], ['audit', 'GET', 'audit'],
     ];
-    expect(new Set(guarded.map(([m]) => m)).size).toBe(8);
-    await setModules({ dashboard: true, purchaseScan: true });
+    expect(new Set(guarded.map(([m]) => m)).size).toBe(9);
+    await setModules({ dashboard: true, purchaseScan: true, audit: true });
     for (const [module, method, path] of guarded) {
       expect((await call(method, path)).code, `${path} habilitado`).not.toBe('FEATURE_DISABLED');
-      await setModules({ dashboard: true, purchaseScan: true, [module]: false });
+      await setModules({ dashboard: true, purchaseScan: true, audit: true, [module]: false });
       expect(await call(method, path), `${path} sin ${module}`).toEqual({ status: 403, code: 'FEATURE_DISABLED' });
-      await setModules({ dashboard: true, purchaseScan: true });
+      await setModules({ dashboard: true, purchaseScan: true, audit: true });
     }
     await setModules({});
     expect(await call('GET', 'dashboard')).toEqual({ status: 403, code: 'FEATURE_DISABLED' });

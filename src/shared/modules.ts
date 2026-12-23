@@ -17,6 +17,7 @@ export const MODULE_DEFS = {
   finance: { label: 'Finanzas / ERP', hint: 'Resumen financiero: cuentas por cobrar, antigüedad de deuda y cobranza', on: false },
   imports: { label: 'Importaciones / Aduanas', hint: 'Módulo de importaciones (en preparación): solo se habilita su acceso', on: false },
   restock: { label: 'Reposición a góndola (sede única)', hint: 'Checklist de reposición al piso de venta sin necesidad de una segunda sucursal', on: false },
+  audit: { label: 'Auditoría de cambios', hint: 'El administrador consulta anulaciones, cambios de precio, ingresos, ajustes y módulos de su negocio', on: false },
   buyerLookup: { label: 'Consulta automática de RUC / DNI', hint: 'Autocompleta razón social, nombre y dirección al cobrar. Las cuentas con SUNAT activa ya la tienen; requiere el proveedor configurado en el servidor', on: false },
   purchaseScan: { label: 'Escaneo de comprobantes con IA', hint: 'Requiere también el agente de IA activo y su precio configurado', on: false },
 } as const satisfies Record<string, { label: string; hint: string; on: boolean }>;
@@ -31,7 +32,7 @@ export const MODULE_DISABLED_MESSAGE = 'Este módulo no está habilitado para tu
 export const PAGE_GATES: Record<string, ModuleKey | 'multiBranch' | 'aiAgent' | 'sunat'> = {
   '/app/pos': 'pos', '/app/ventas': 'pos', '/app/caja': 'cash', '/app/ingreso': 'stockIn', '/app/ajustes': 'adjustments',
   '/app/kardex': 'kardex', '/app/reportes': 'reports', '/app/importar': 'bulkImport', '/app/traslados': 'multiBranch', '/app/agente': 'aiAgent',
-  '/app/creditos': 'credit', '/app/finanzas': 'finance', '/app/importaciones': 'imports', '/app/comprobantes': 'sunat',
+  '/app/creditos': 'credit', '/app/finanzas': 'finance', '/app/importaciones': 'imports', '/app/comprobantes': 'sunat', '/app/auditoria': 'audit',
 };
 
 export function pageEnabled(path: string, features: { modules: Modules; multiBranch: boolean; aiAgent: boolean; sunat: boolean }) {

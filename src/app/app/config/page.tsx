@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { api } from '@/client/api';
 import { useStore } from '@/client/store';
 import { Field, Modal, Notice, Page, useAction, useLoad } from '@/client/ui/kit';
+import { PlanCard } from '@/client/ui/PlanCard';
 import { SunatSettings } from '@/client/ui/SunatSettings';
 import { EXPIRY_DAY_PRESETS } from '@/shared/catalog-display';
 import { BUSINESS_ROLES, GRANTABLE, ROLE_LABELS, type BusinessRole, type Permission } from '@/shared/permissions';
@@ -43,7 +44,7 @@ export default function Config() {
 function Business() {
   const { data, error } = useLoad(() => api<SettingsDto>('settings'), []);
   if (error) return <p className="msg info">{error}</p>;
-  return data ? <div className="stack"><LogoCard /><PhoneCard /><BusinessForm initial={data} /></div> : null;
+  return data ? <div className="stack"><PlanCard /><LogoCard /><PhoneCard /><BusinessForm initial={data} /></div> : null;
 }
 
 /** Reduce la imagen elegida para que pese poco: el logo viaja a cada dispositivo para imprimir sin conexión. */

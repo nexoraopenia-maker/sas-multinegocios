@@ -125,3 +125,8 @@ No definas `SUNAT_SOAP_URL` ni `SUNAT_CONSULT_URL` en Vercel: existen solo para 
 - **Sin migraciones nuevas.** Solo código. (Sigue pendiente de aplicar, si aún no se hizo, `20261212000000_customer_address`.)
 - Variables en Vercel → Settings → Environment Variables, entorno **Production** (y Preview si se usa): `RUC_LOOKUP_URL`, `RUC_LOOKUP_TOKEN`, `DNI_LOOKUP_URL`, `DNI_LOOKUP_TOKEN`. Pega los valores **sin comillas** ni saltos de línea; las URL llevan `{ruc}` / `{dni}`. Tras guardarlas hay que **volver a desplegar**.
 - Verifica en `/super/consulta` (estado y «Probar consulta» con el RUC público 20131312955). Cada negocio necesita la función SUNAT o el módulo «Consulta automática de RUC / DNI».
+
+### Entrega 2026-12-23 (operación, caja, auditoría y reportes)
+- **Sin migraciones nuevas.** Basta desplegar el código. La migración `20261213000000_product_expiry_alert` (avisos por producto) sigue siendo opcional: sin ella, el asistente, la importación, los filtros y los reportes usan los días del negocio y la importación avisa que no pudo guardar el aviso propio.
+- Orden recomendado si aún no se aplicó: `npm run db:migrate` (con `DIRECT_URL` de producción) y luego el despliegue.
+- La **auditoría** del negocio es el módulo `audit` (apagado): el SuperAdmin lo activa por cuenta. Nada cambia para las cuentas que no lo activen.

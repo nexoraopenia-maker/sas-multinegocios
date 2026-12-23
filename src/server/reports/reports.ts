@@ -1,15 +1,17 @@
 import { offersOptionalExpiry } from '@/shared/attributes';
 import { Prisma } from '@/generated/prisma/client';
+import { brandText, daysUntil, fold } from '@/shared/catalog-display';
 import { round2 } from '@/shared/money';
 import { REPORTS, type Report, type ReportColumn, type ReportType } from '@/shared/reports';
 import { todayISO } from '@/shared/stock';
 import { need, type Ctx } from '../context';
 import { withTenant, type Tx } from '../db';
-import { branchScope, dateRange, userNames, type RangeFilter } from '../domain/queries';
+import { readExpiryAlerts } from '../domain/admin';
+import { branchScope, dateRange, readSettings, userNames, type RangeFilter } from '../domain/queries';
 
 const c = (key: string, label: string, kind: ReportColumn['kind'] = 'text'): ReportColumn => ({ key, label, kind });
 type Row = Record<string, string | number>;
-interface Args { tx: Tx; ctx: Ctx; branches: string[]; gte: Date; lte: Date }
+interface Args { tx: Tx; ctx: Ctx; branches: string[]; gte: Date; lte: Date; /** Días de aviso propios por producto (se leen antes de abrir la transacción de solo lectura). */ expiryAlerts: Record<string, number> }
 
 const number = (rows: Record<string, unknown>[]): Row[] =>
   rows.map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, v === null ? '' : typeof v === 'string' ? v : Number(v)])));
@@ -29,9 +31,49 @@ const salesColumns = (label: string) => [c('label', label), c('count', 'Ventas',
 
 async function productNames({ tx, ctx }: Args) {
   const variants = await tx.variant.findMany({ where: { tenantId: ctx.tenantId }, include: { product: true } });
-  return new Map(variants.map((v) => [v.id, { name: [v.product.name, ...Object.values(v.attributes as object)].join(' · '), sku: v.sku, cost: Number(v.cost), price: Number(v.price), active: v.active }]));
+  return new Map(variants.map((v) => [v.id, { name: [v.product.name, ...Object.values(v.attributes as object)].join(' · '), sku: v.sku, cost: Number(v.cost), price: Number(v.price), active: v.active, brand: v.product.brand.trim(), productId: v.productId, category: v.product.categoryId }]));
 }
 const branchNames = async ({ tx, ctx }: Args) => new Map((await tx.branch.findMany({ where: { tenantId: ctx.tenantId } })).map((b) => [b.id, b.name]));
+
+const KARDEX_MAX_ROWS = 20_000;
+const MOVEMENT_LABELS: Record<string, string> = {
+  PURCHASE: 'Compra', INITIAL: 'Stock inicial', SALE: 'Venta', SALE_VOID: 'Anulación de venta', RETURN: 'Devolución', ADJUSTMENT: 'Ajuste',
+  COUNT: 'Conteo', WASTE: 'Merma', TRANSFER_OUT: 'Traslado (salida)', TRANSFER_IN: 'Traslado (entrada)',
+};
+
+/**
+ * Ventas netas (sin lo devuelto) por categoría o por marca. Las marcas que solo difieren en mayúsculas, tildes o espacios
+ * se suman bajo la grafía más vendida; marcas distintas nunca se funden.
+ */
+async function salesByCatalog({ tx, ctx, branches, gte, lte }: Args, by: 'category' | 'brand') {
+  const rows = number(await tx.$queryRaw<Record<string, unknown>[]>`
+    SELECT p."brand" AS brand, c."name" AS category,
+           sum(i."quantity" - i."returnedQty") AS quantity,
+           sum(i."total" * (i."quantity" - i."returnedQty") / i."quantity") AS total,
+           sum(i."unitCost" * (i."quantity" - i."returnedQty")) AS cost
+    FROM "SaleItem" i
+    JOIN "Sale" s ON s."id" = i."saleId" AND s."tenantId" = i."tenantId"
+    JOIN "Variant" v ON v."id" = i."variantId" AND v."tenantId" = i."tenantId"
+    JOIN "Product" p ON p."id" = v."productId" AND p."tenantId" = v."tenantId"
+    JOIN "Category" c ON c."id" = p."categoryId" AND c."tenantId" = p."tenantId"
+    WHERE s."tenantId" = ${ctx.tenantId} AND s."status" = 'COMPLETED' AND s."branchId" IN (${Prisma.join(branches)})
+      AND s."occurredAt" BETWEEN ${gte} AND ${lte} AND i."quantity" > 0
+    GROUP BY 1, 2`);
+  const groups = new Map<string, { label: string; best: number; quantity: number; total: number; cost: number }>();
+  for (const r of rows) {
+    const label = by === 'category' ? String(r.category) : brandText(String(r.brand ?? ''));
+    const key = by === 'category' ? String(r.category) : fold(label);
+    const g = groups.get(key) ?? { label, best: -1, quantity: 0, total: 0, cost: 0 };
+    if (Number(r.total) > g.best) { g.label = label; g.best = Number(r.total); }
+    g.quantity += Number(r.quantity); g.total += Number(r.total); g.cost += Number(r.cost);
+    groups.set(key, g);
+  }
+  const out = [...groups.values()].sort((x, y) => y.total - x.total).map((g) => ({ label: g.label, quantity: round2(g.quantity), total: round2(g.total), cost: round2(g.cost), margin: round2(g.total - g.cost) }));
+  return {
+    columns: [c('label', by === 'category' ? 'Categoría' : 'Marca'), c('quantity', 'Unidades', 'number'), c('total', 'Venta neta', 'money'), c('cost', 'Costo', 'money'), c('margin', 'Margen', 'money')],
+    rows: out, sum: ['quantity', 'total', 'cost', 'margin'],
+  };
+}
 
 const builders: Record<ReportType, (a: Args) => Promise<{ columns: ReportColumn[]; rows: Row[]; sum?: string[] }>> = {
   async sales_period(a) {
@@ -103,7 +145,7 @@ const builders: Record<ReportType, (a: Args) => Promise<{ columns: ReportColumn[
     const names = await productNames(a);
     const branches = await branchNames(a);
     const waste = await a.tx.stockMovement.findMany({ where: { tenantId: a.ctx.tenantId, branchId: { in: a.branches }, type: 'WASTE', occurredAt: { gte: a.gte, lte: a.lte } }, orderBy: { occurredAt: 'desc' } });
-    const rows: Row[] = waste.map((m) => ({ type: 'Merma', date: todayISO(m.occurredAt), branch: branches.get(m.branchId) ?? '', product: names.get(m.variantId)?.name ?? '', quantity: -Number(m.quantity), value: round2(-Number(m.quantity) * Number(m.unitCost)), detail: m.reason }));
+    const rows: Row[] = waste.map((m) => ({ type: 'Merma', date: todayISO(m.occurredAt), branch: branches.get(m.branchId) ?? '', product: names.get(m.variantId)?.name ?? '', brand: names.get(m.variantId)?.brand ?? '', quantity: -Number(m.quantity), value: round2(-Number(m.quantity) * Number(m.unitCost)), detail: m.reason }));
     const lots = await a.tx.lot.findMany({ where: { tenantId: a.ctx.tenantId, expiresAt: { lt: new Date(`${todayISO()}T00:00:00Z`) } } });
     const balances = await a.tx.stockBalance.findMany({ where: { tenantId: a.ctx.tenantId, branchId: { in: a.branches }, lotKey: { in: lots.map((l) => l.id) }, quantity: { gt: 0 } } });
     // En autopartes solo cuentan los productos con control de vencimiento (como en las alertas).
@@ -113,9 +155,52 @@ const builders: Record<ReportType, (a: Args) => Promise<{ columns: ReportColumn[
       if (tracked && !tracked.has(b.variantId)) continue;
       const lot = lots.find((l) => l.id === b.lotKey)!;
       const v = names.get(b.variantId)!;
-      rows.push({ type: 'Vencido en stock', date: lot.expiresAt!.toISOString().slice(0, 10), branch: branches.get(b.branchId) ?? '', product: v.name, quantity: Number(b.quantity), value: round2(Number(b.quantity) * v.cost), detail: `Lote ${lot.code}` });
+      rows.push({ type: 'Vencido en stock', date: lot.expiresAt!.toISOString().slice(0, 10), branch: branches.get(b.branchId) ?? '', product: v.name, brand: v.brand, quantity: Number(b.quantity), value: round2(Number(b.quantity) * v.cost), detail: `Lote ${lot.code}` });
     }
-    return { columns: [c('type', 'Tipo'), c('date', 'Fecha'), c('branch', 'Sucursal'), c('product', 'Producto'), c('quantity', 'Cantidad', 'number'), c('value', 'Valor al costo', 'money'), c('detail', 'Detalle')], rows, sum: ['quantity', 'value'] };
+    return { columns: [c('type', 'Tipo'), c('date', 'Fecha'), c('branch', 'Sucursal'), c('product', 'Producto'), c('brand', 'Marca'), c('quantity', 'Cantidad', 'number'), c('value', 'Valor al costo', 'money'), c('detail', 'Detalle')], rows, sum: ['quantity', 'value'] };
+  },
+  async sales_category(a) { return salesByCatalog(a, 'category'); },
+  async sales_brand(a) { return salesByCatalog(a, 'brand'); },
+  async kardex_period(a) {
+    const names = await productNames(a);
+    const branches = await branchNames(a);
+    const users = await userNames(a.tx, a.ctx);
+    const lots = new Map((await a.tx.lot.findMany({ where: { tenantId: a.ctx.tenantId } })).map((l) => [l.id, l]));
+    const moves = await a.tx.stockMovement.findMany({ where: { tenantId: a.ctx.tenantId, branchId: { in: a.branches }, occurredAt: { gte: a.gte, lte: a.lte } }, orderBy: { occurredAt: 'desc' }, take: KARDEX_MAX_ROWS });
+    const rows: Row[] = moves.map((m) => {
+      const v = names.get(m.variantId);
+      const lot = m.lotId ? lots.get(m.lotId) : undefined;
+      return { date: m.occurredAt.toLocaleString('es-PE', { timeZone: 'America/Lima' }), branch: branches.get(m.branchId) ?? '', product: v?.name ?? '', brand: v?.brand ?? '', sku: v?.sku ?? '', lot: lot?.code ?? '', expires: lot?.expiresAt?.toISOString().slice(0, 10) ?? '', type: MOVEMENT_LABELS[m.type] ?? m.type, quantity: Number(m.quantity), unitCost: Number(m.unitCost), user: users.get(m.userId) ?? '', reason: m.reason };
+    });
+    return {
+      columns: [c('date', 'Fecha'), c('branch', 'Sucursal'), c('product', 'Producto'), c('brand', 'Marca'), c('sku', 'SKU'), c('lot', 'Lote'), c('expires', 'Vence'), c('type', 'Tipo'), c('quantity', 'Cantidad', 'number'), c('unitCost', 'Costo unit.', 'money'), c('user', 'Usuario'), c('reason', 'Motivo')],
+      rows,
+    };
+  },
+  async inventory_lots(a) {
+    const names = await productNames(a);
+    const branches = await branchNames(a);
+    const settings = await readSettings(a.tx, a.ctx);
+    const today = todayISO();
+    const lots = new Map((await a.tx.lot.findMany({ where: { tenantId: a.ctx.tenantId } })).map((l) => [l.id, l]));
+    const balances = await a.tx.stockBalance.findMany({ where: { tenantId: a.ctx.tenantId, branchId: { in: a.branches }, NOT: { quantity: 0 } } });
+    // En autopartes el vencimiento solo cuenta donde el producto lo controla (igual que las alertas).
+    const tracked = new Set((await a.tx.product.findMany({ where: { tenantId: a.ctx.tenantId, tracksExpiry: true }, select: { id: true } })).map((p) => p.id));
+    const rows: Row[] = balances.map((b) => {
+      const v = names.get(b.variantId);
+      const lot = b.lotKey ? lots.get(b.lotKey) : undefined;
+      const date = lot?.expiresAt?.toISOString().slice(0, 10) ?? '';
+      const controls = !!v && tracked.has(v.productId);
+      const days = date ? daysUntil(date, today) : null;
+      const ahead = v ? a.expiryAlerts[v.productId] ?? settings.expiryDaysAhead : settings.expiryDaysAhead;
+      const state = !controls || days === null ? 'Sin vencimiento' : days < 0 ? 'Vencido' : days <= ahead ? 'Por vencer' : 'Vigente';
+      const q = Number(b.quantity);
+      return { branch: branches.get(b.branchId) ?? '', product: v?.name ?? '', brand: v?.brand ?? '', sku: v?.sku ?? '', lot: lot?.code ?? '', expires: controls ? date : '', state, days: controls && days !== null ? days : '', quantity: q, costValue: round2(Math.max(q, 0) * (v?.cost ?? 0)) };
+    }).sort((x, y) => String(x.branch).localeCompare(String(y.branch)) || String(x.product).localeCompare(String(y.product)) || String(x.expires || '9999').localeCompare(String(y.expires || '9999')));
+    return {
+      columns: [c('branch', 'Sucursal'), c('product', 'Producto'), c('brand', 'Marca'), c('sku', 'SKU'), c('lot', 'Lote'), c('expires', 'Vence'), c('state', 'Estado'), c('days', 'Días', 'number'), c('quantity', 'Stock', 'number'), c('costValue', 'Valor al costo', 'money')],
+      rows, sum: ['quantity', 'costValue'],
+    };
   },
   async cash_closes(a) {
     const names = await userNames(a.tx, a.ctx);
@@ -134,9 +219,11 @@ export async function buildReport(ctx: Ctx, type: ReportType, filter: RangeFilte
   need(ctx, 'reports.view');
   const branches = branchScope(ctx, filter.branchId);
   const range = dateRange(filter);
+  // Fuera de la transacción de solo lectura: si falta la tabla de avisos propios, el reporte sigue con los días del negocio.
+  const expiryAlerts = type === 'inventory_lots' ? await readExpiryAlerts(ctx) : {};
   return withTenant(ctx.tenantId, async (tx) => {
     const { columns, rows, sum } = branches.length
-      ? await builders[type]({ tx, ctx, branches, gte: range.gte, lte: range.lte })
+      ? await builders[type]({ tx, ctx, branches, gte: range.gte, lte: range.lte, expiryAlerts })
       : { columns: [], rows: [], sum: undefined };
     const totals = sum && rows.length ? Object.fromEntries(sum.map((k) => [k, round2(rows.reduce((s, r) => s + Number(r[k] || 0), 0))])) : undefined;
     return { title: REPORTS[type], subtitle: `Del ${range.from} al ${range.to}`, columns, rows, totals };
