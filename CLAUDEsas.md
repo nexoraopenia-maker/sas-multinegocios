@@ -108,7 +108,7 @@ Ventas por periodo, sucursal, vendedor y producto; valorización de inventario; 
 | Instalar (genera Prisma) | `npm install` |
 | Desarrollo (sin service worker) | `npm run dev` |
 | Build para Cloudflare Workers (el que ejecuta Cloudflare) | `npm run build` (luego `npx wrangler deploy`) |
-| Probar el Worker en local · desplegar desde la computadora | `npm run preview` · `npm run deploy` |
+| Probar el Worker en local · publicar | `npm run preview` · `git push` a `main` (no desplegar desde una carpeta con `.env`, ver `docs/DESPLIEGUE.md`) |
 | Build con Node + service worker | `npm run build:next` y `npm start` |
 | Lint / tipos | `npm run lint` · `npm run typecheck` |
 | Pruebas (requiere `TEST_DATABASE_URL` y `TEST_DIRECT_URL`; borra esa base) | `npm test` |

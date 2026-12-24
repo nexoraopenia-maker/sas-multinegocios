@@ -152,7 +152,21 @@ En Cloudflare → Workers & Pages → crear desde el repositorio:
 | Non-production branch deploy command | `npx wrangler versions upload` |
 | Variables de **build** | Ninguna (la versión de Node la fija `.node-version`) |
 
-Desde la computadora: `npx wrangler login` y `npm run deploy`.
+### Publicar: solo con `git push` a `main`
+**No publiques desde una carpeta que tenga archivos `.env`.** Al compilar, OpenNext copia todo lo que haya en `.env`, `.env.local`, etc. **dentro del Worker**: claves, contraseñas y `DIRECT_URL` (el propietario de la base, que omite RLS). Workers Builds compila desde el repositorio, donde esos archivos no existen.
+
+`scripts/check-worker-env.mjs` (paso `build.command` de `wrangler.jsonc`) detiene `wrangler deploy`, `wrangler versions upload`, `npm run deploy` y `opennextjs-cloudflare deploy|upload` si el paquete lleva alguna variable, y muestra solo sus nombres. No quites ese paso ni publiques con `--config` apuntando a otro archivo sin él.
+
+**No uses `--remote`** (`wrangler dev --remote` o `npm run preview -- --remote`): sube el código, con lo incrustado, a Cloudflare y el bloqueo no lo detecta. La prueba local normal no sube nada.
+
+Si Workers Builds no está disponible y hay que publicar a mano, hazlo desde una copia limpia del commit, sin archivos `.env`:
+```bash
+git archive HEAD | (mkdir ../publicar && tar -x -C ../publicar)
+cd ../publicar && npm ci && npm run build && npx wrangler deploy      # requiere `npx wrangler login`
+```
+Las variables y secretos del panel se conservan.
+
+Si alguna vez se publicó un Worker con variables incrustadas, cámbialas todas (contraseñas de la base, claves de API y tokens) y vuelve a publicar desde el repositorio.
 
 ### Variables y secretos (Settings → Variables and Secrets)
 Son de **ejecución**; no van en las variables de build. `keep_vars` en `wrangler.jsonc` conserva las de texto entre despliegues.

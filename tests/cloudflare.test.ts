@@ -1,6 +1,8 @@
-import { readFileSync, readdirSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { clientIp } from '@/server/api/http';
@@ -43,5 +45,32 @@ describe('compatibilidad con Cloudflare Workers', () => {
     vi.stubGlobal('navigator', { userAgent: 'Cloudflare-Workers' });
     expect(clientIp(headers)).toBe('203.0.113.7');
     expect(clientIp(new Headers())).toBe('local');
+  });
+
+  it('bloquea publicar un Worker con variables incrustadas y nunca muestra sus valores', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'worker-env-'));
+    const check = (production: object | null, command?: string) => {
+      const file = join(dir, `${Math.random().toString(36).slice(2)}.mjs`);
+      if (production) writeFileSync(file, `export const production = ${JSON.stringify(production)};\nexport const development = {};\n`);
+      const env = { ...process.env, WRANGLER_COMMAND: command };
+      if (!command) delete env.WRANGLER_COMMAND;
+      const r = spawnSync(process.execPath, ['scripts/check-worker-env.mjs', file], { env, encoding: 'utf8' });
+      return { status: r.status, out: r.stdout + r.stderr };
+    };
+    try {
+      const secret = { DIRECT_URL: 'valor-de-juguete-que-no-debe-verse', AI_MODEL: '' };
+      for (const command of ['deploy', 'versions upload', undefined]) {
+        const r = check(secret, command);
+        expect(r.status, String(command)).toBe(1);
+        expect(r.out).toContain('DIRECT_URL');
+        expect(r.out).not.toContain('valor-de-juguete');
+      }
+      expect(check(secret, 'dev').status).toBe(0);
+      expect(check({}, 'deploy').status).toBe(0);
+      expect(check({ AI_MODEL: '' }, 'deploy').status).toBe(0);
+      expect(check(null, 'deploy').status).toBe(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

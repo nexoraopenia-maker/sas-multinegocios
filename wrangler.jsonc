@@ -6,6 +6,9 @@
   "name": "sas-multinegocios",
   // Worker propio que envuelve el de OpenNext para agregar la tarea programada (cron) de SUNAT.
   "main": "cloudflare/worker.ts",
+  // Antes de publicar: detiene `deploy` y `versions upload` si la compilación lleva variables de archivos .env dentro
+  // (ver scripts/check-worker-env.mjs). No afecta a `wrangler dev` ni a `npm run preview`.
+  "build": { "command": "node scripts/check-worker-env.mjs" },
   // OpenNext exige nodejs_compat (node:crypto, node:zlib…) y global_fetch_strictly_public; la fecha debe ser >= 2024-09-23.
   "compatibility_date": "2026-12-17",
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
