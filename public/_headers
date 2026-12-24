@@ -1,0 +1,15 @@
+# Cloudflare Workers (archivos estáticos): next.config.ts solo agrega cabeceras a lo que responde la aplicación, no a lo
+# que Cloudflare sirve directo desde la carpeta de archivos. Las de seguridad se repiten aquí y los archivos con hash de
+# Next se cachean para siempre; el service worker se revalida siempre.
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(self), microphone=(), geolocation=()
+  Strict-Transport-Security: max-age=63072000; includeSubDomains
+
+/_next/static/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/sw.js
+  Cache-Control: no-cache

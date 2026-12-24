@@ -1,4 +1,5 @@
 {
+  "buildCommand": "npm run build:next",
   "crons": [
     { "path": "/api/cron/sunat", "schedule": "0 11 * * *" }
   ]

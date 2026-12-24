@@ -1,4 +1,6 @@
-# Guía de despliegue (Neon + Vercel)
+# Guía de despliegue (Neon + Cloudflare Workers o Vercel)
+
+> El despliegue principal es **Cloudflare Workers** (sección «Cloudflare Workers», al final). Las secciones 1 y 2 (base de datos) valen para ambos; las que mencionan Vercel aplican solo si se despliega allí.
 
 ## 1. Base de datos en Neon
 
@@ -24,7 +26,7 @@ Borra `SUPERADMIN_PASSWORD` de `.env.local` al terminar. Crea el rol `saas_app` 
 
 ## 3. Vercel
 
-1. Sube el proyecto a un repositorio privado e impórtalo en Vercel (framework: Next.js). Comando de build: `npm run build` (ya genera Prisma y el service worker).
+1. Sube el proyecto a un repositorio privado e impórtalo en Vercel (framework: Next.js). Comando de build: `npm run build:next` (ya genera Prisma y el service worker; `vercel.json` lo fija). `npm run build` es el de Cloudflare.
 2. Variables de entorno (entorno **Production**; usa otra base o rama de Neon para **Preview**):
 
 | Variable | Obligatoria | Uso |
@@ -130,3 +132,71 @@ No definas `SUNAT_SOAP_URL` ni `SUNAT_CONSULT_URL` en Vercel: existen solo para 
 - **Sin migraciones nuevas.** Basta desplegar el código. La migración `20261213000000_product_expiry_alert` (avisos por producto) sigue siendo opcional: sin ella, el asistente, la importación, los filtros y los reportes usan los días del negocio y la importación avisa que no pudo guardar el aviso propio.
 - Orden recomendado si aún no se aplicó: `npm run db:migrate` (con `DIRECT_URL` de producción) y luego el despliegue.
 - La **auditoría** del negocio es el módulo `audit` (apagado): el SuperAdmin lo activa por cuenta. Nada cambia para las cuentas que no lo activen.
+
+## Cloudflare Workers (2026-12-24)
+
+La app corre en Workers con el adaptador [`@opennextjs/cloudflare`](https://opennext.js.org/cloudflare). Archivos: `wrangler.jsonc`, `open-next.config.ts`, `cloudflare/worker.ts` (entrada y cron).
+
+### Requisitos
+- **Plan Workers Paid.** El Worker pesa unos 5 MB comprimidos (el plan gratuito admite 3 MB) y el plan gratuito limita la CPU a 10 ms por petición, que no alcanza ni para verificar una contraseña.
+- Base de datos preparada (secciones 1 y 2) y migraciones aplicadas **desde tu computadora** (`npm run db:migrate`): el build de Cloudflare no toca la base.
+
+### Conectar el repositorio (Workers Builds)
+En Cloudflare → Workers & Pages → crear desde el repositorio:
+
+| Ajuste | Valor |
+|---|---|
+| Nombre del Worker | `sas-multinegocios` (debe coincidir con `name` en `wrangler.jsonc`) |
+| Build command | `npm run build` |
+| Deploy command | `npx wrangler deploy` |
+| Non-production branch deploy command | `npx wrangler versions upload` |
+| Variables de **build** | Ninguna (la versión de Node la fija `.node-version`) |
+
+Desde la computadora: `npx wrangler login` y `npm run deploy`.
+
+### Variables y secretos (Settings → Variables and Secrets)
+Son de **ejecución**; no van en las variables de build. `keep_vars` en `wrangler.jsonc` conserva las de texto entre despliegues.
+
+**Tipo Secret**
+
+| Nombre | ¿Obligatorio? | Uso |
+|---|---|---|
+| `DATABASE_URL` | Sí | Rol `saas_app`, host con `-pooler`, `?sslmode=require` |
+| `DATA_ENCRYPTION_KEY` | Si hay SUNAT | **La misma que ya se usaba**: con otra no se pueden abrir los certificados guardados |
+| `CRON_SECRET` | Si hay envío automático | 16 caracteres o más (`openssl rand -hex 24`) |
+| `ANTHROPIC_API_KEY` | Asistente y detección de giro | |
+| `OPENAI_API_KEY` | Escaneo de comprobantes | |
+| `SUNAT_HTTP_TOKEN` | Solo `SUNAT_MODE=http` | Token del PSE |
+| `RUC_LOOKUP_TOKEN`, `DNI_LOOKUP_TOKEN` | Consulta RUC/DNI | |
+
+**Tipo Text**
+
+| Nombre | Por defecto | Uso |
+|---|---|---|
+| `SUNAT_MODE` | `off` | `off` · `simulation` · `sunat` · `http` |
+| `SUNAT_ALLOW_PRODUCTION` | vacío | `true` para enviar a Producción |
+| `SUNAT_ALLOW_SIMULATION` | vacío | `true` para permitir simulación en producción |
+| `SUNAT_SIGNATURE_ALGORITHM` | `sha1` | o `sha256` |
+| `SUNAT_HTTP_URL` | | Solo `SUNAT_MODE=http` |
+| `RUC_LOOKUP_URL`, `DNI_LOOKUP_URL` | | Con `{ruc}` / `{dni}`. Si la URL lleva el token escrito, guárdala como Secret |
+| `AI_MODEL`, `OPENAI_MODEL` | | Ver sección 3 |
+
+`DIRECT_URL`, `SUPERADMIN_*`, `DEMO_*` y `TEST_*` son solo para scripts locales: **no** se cargan en Cloudflare.
+
+### Probar en local antes de desplegar
+```bash
+npm install
+printf 'DATABASE_URL=postgresql://saas_app:CLAVE@localhost:5432/TU_BASE_DE_DESARROLLO\nCRON_SECRET=un-secreto-local-de-16-o-mas\n' > .dev.vars
+npm run preview            # compila y levanta el Worker real en http://localhost:8787
+curl "http://localhost:8787/cdn-cgi/handler/scheduled?cron=0+11+*+*+*"   # prueba el cron
+```
+Crea `.dev.vars` **antes** del primer `preview`: sin él, wrangler carga `.env.local`, que puede apuntar a la base real.
+
+### Tarea programada
+`triggers.crons` de `wrangler.jsonc` (11:00 UTC = 6:00 en Lima) llama a `/api/cron/sunat` con `CRON_SECRET`. Si el proyecto sigue también en Vercel, desactiva uno de los dos crons.
+
+### Hyperdrive (opcional)
+Sin él, cada petición abre su conexión a Neon (funciona, con algo más de latencia). Para reutilizar conexiones, crea la configuración **con `--caching-disabled`** y la conexión directa (sin `-pooler`) de `saas_app`, y descomenta el bloque `hyperdrive` de `wrangler.jsonc`.
+
+### Verificación después de desplegar
+Además de la sección 7: `/super/consulta` → «Probar consulta» (si usas RUC/DNI), emitir una boleta en **Beta** antes de Producción y revisar Observability en Cloudflare (errores de CPU o de conexión).

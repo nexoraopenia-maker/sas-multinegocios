@@ -97,7 +97,7 @@ export const parseRucResponse = (body: unknown, ruc: string) => parseLookupRespo
 
 const kindOf = (number: string): Kind | null => (isValidRuc(number) ? 'RUC' : isValidDni(number) ? 'DNI' : null);
 
-// --- Lectura de la configuración: tolera los errores habituales al pegar valores en .env o en Vercel ---
+// --- Lectura de la configuración: tolera los errores habituales al pegar valores en .env o en el panel del hosting ---
 
 /**
  * Limpia un valor de variable de entorno: espacios, saltos de línea, BOM, comillas pegadas (rectas o tipográficas),
@@ -196,7 +196,10 @@ async function queryProvider(kind: Kind, number: string): Promise<Provider> {
   if (!url) return { ok: false, code: 'BAD_URL', detail: cfg.problems[0] ?? 'URL no válida' };
   try {
     const headers: Record<string, string> = { Accept: 'application/json', ...(token && !template.includes('{token}') ? { Authorization: `Bearer ${token}` } : {}) };
-    const res = await fetch(url, { headers, signal: AbortSignal.timeout(TIMEOUT_MS), redirect: 'error' });
+    // 'manual' y no 'error': Cloudflare Workers no admite redirect: 'error' (lanza TypeError). No se sigue ninguna redirección,
+    // así el token nunca viaja a otro servidor.
+    const res = await fetch(url, { headers, signal: AbortSignal.timeout(TIMEOUT_MS), redirect: 'manual' });
+    if (res.status >= 300 && res.status < 400) return { ok: false, code: 'UNAVAILABLE', detail: `redirección HTTP ${res.status}` };
     const body: unknown = await res.json().catch(() => null);
     const said = body && typeof body === 'object' ? String((body as Record<string, unknown>).message ?? (body as Record<string, unknown>).error ?? '') : '';
     if (res.status === 401 || res.status === 403) return { ok: false, code: 'TOKEN_REJECTED', detail: `HTTP ${res.status}${said ? ` · ${said.slice(0, 80)}` : ''}` };
@@ -234,7 +237,7 @@ function adminHint(code: LookupCode, kind: Kind, detail: string): string {
   switch (code) {
     case 'NOT_CONFIGURED': return `Pide al proveedor del sistema definir ${url} y ${token} en el servidor.`;
     case 'BAD_URL': return `${url} no es válida: ${detail}`;
-    case 'TOKEN_REJECTED': return `El proveedor rechazó ${token} (${detail}). Revisa que no tenga comillas ni espacios, que no haya vencido y que esté en el entorno correcto (Vercel: Production).`;
+    case 'TOKEN_REJECTED': return `El proveedor rechazó ${token} (${detail}). Revisa que no tenga comillas ni espacios, que no haya vencido y que esté configurado en el entorno de producción del hosting.`;
     case 'QUOTA': return `Se agotó el plan o la cuota del proveedor (${detail}).`;
     case 'TIMEOUT': return 'El proveedor tardó más de 8 segundos en responder.';
     case 'UNAVAILABLE': return `El proveedor no respondió correctamente (${detail}).`;

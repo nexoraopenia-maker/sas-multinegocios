@@ -7,6 +7,15 @@ generator client {
   output   = "../src/generated/prisma"
 }
 
+/// Mismo cliente para Cloudflare Workers (runtime "workerd": el WASM del compilador de consultas se importa como módulo,
+/// porque Workers no permite compilar WebAssembly desde bytes). Solo lo usa la compilación para Cloudflare
+/// (ver next.config.ts); las pruebas, los scripts y `next dev` siguen con el cliente de Node.
+generator clientWorkerd {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma-workerd"
+  runtime  = "workerd"
+}
+
 datasource db {
   provider = "postgresql"
 }

@@ -1,5 +1,5 @@
 /**
- * Tarea programada de envío a SUNAT (Vercel Cron). Solo procesa negocios activos, con la función habilitada y que
+ * Tarea programada de envío a SUNAT (cron de Cloudflare, ver cloudflare/worker.ts; en Vercel, vercel.json). Solo procesa negocios activos, con la función habilitada y que
  * activaron «Envío automático». Segura ante ejecuciones repetidas o simultáneas: candado por negocio, además de los
  * candados e idempotencia de cada comprobante y resumen.
  */
@@ -14,7 +14,7 @@ const LEASE_MS = 5 * 60_000;
 /** Por debajo del límite de la función (maxDuration = 60 s): lo que no alcance queda para la siguiente ejecución. */
 const BUDGET_MS = 50_000;
 
-/** Vercel envía «Authorization: Bearer <CRON_SECRET>». Sin un secreto suficiente, la tarea queda desactivada. */
+/** Quien dispara la tarea envía «Authorization: Bearer <CRON_SECRET>». Sin un secreto suficiente, la tarea queda desactivada. */
 export function assertCronSecret(header: string | null, secret = process.env.CRON_SECRET) {
   if (!secret || secret.length < 16) throw new AppError('Tarea programada desactivada: define CRON_SECRET (mínimo 16 caracteres).', 503, 'CRON_DISABLED');
   const digest = (v: string) => createHash('sha256').update(v).digest();

@@ -44,11 +44,13 @@ async function call(url: string, action: string, sol: SolCredentials, body: stri
   let res: Response;
   let text: string;
   try {
-    res = await fetch(url, { method: 'POST', signal: AbortSignal.timeout(timeoutMs), redirect: 'error', headers: { 'Content-Type': 'text/xml;charset=UTF-8', SOAPAction: action }, body: envelope });
+    // 'manual' y no 'error': Cloudflare Workers no admite redirect: 'error' (lanza TypeError). Igual no se sigue ninguna redirección.
+    res = await fetch(url, { method: 'POST', signal: AbortSignal.timeout(timeoutMs), redirect: 'manual', headers: { 'Content-Type': 'text/xml;charset=UTF-8', SOAPAction: action }, body: envelope });
     text = await res.text();
   } catch (e) {
     throw new ProviderUnavailable(`Sin respuesta de SUNAT: ${e instanceof Error ? e.message : 'error de red'}`);
   }
+  if (res.status >= 300 && res.status < 400) throw new ProviderUnavailable(`SUNAT respondió con una redirección (HTTP ${res.status}); no se sigue`);
   const doc = parse(text);
   const fault = find(doc, 'Fault');
   if (fault) {

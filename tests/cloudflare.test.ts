@@ -1,0 +1,47 @@
+import { readFileSync, readdirSync } from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { clientIp } from '@/server/api/http';
+import { resetLookupState, testLookup } from '@/server/domain/ruc';
+
+/** Compatibilidad con Cloudflare Workers: lo que solo fallaría ya desplegado. */
+
+const sources = (dir: string): string[] => readdirSync(dir, { withFileTypes: true })
+  .flatMap((e) => (e.isDirectory() ? (e.name === 'generated' ? [] : sources(join(dir, e.name))) : /\.tsx?$/.test(e.name) ? [join(dir, e.name)] : []));
+
+describe('compatibilidad con Cloudflare Workers', () => {
+  afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); resetLookupState(); });
+
+  it("ningún fetch usa redirect: 'error' (Workers lanza TypeError)", () => {
+    const bad = sources('src').filter((f) => /redirect:\s*'error'/.test(readFileSync(f, 'utf8').replace(/\/\/.*$/gm, '')));
+    expect(bad).toEqual([]);
+  });
+
+  it('la consulta RUC no sigue redirecciones: el token no llega a otro servidor', async () => {
+    const hits: string[] = [];
+    const server = http.createServer((req, res) => {
+      hits.push(req.url!);
+      res.writeHead(302, { Location: '/otro' }).end();
+    });
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    try {
+      vi.stubEnv('RUC_LOOKUP_URL', `http://127.0.0.1:${(server.address() as AddressInfo).port}/ruc/{ruc}`);
+      vi.stubEnv('RUC_LOOKUP_TOKEN', 'token-de-juguete');
+      const result = JSON.stringify(await testLookup('RUC', '20131312955'));
+      expect(hits).toEqual(['/ruc/20131312955']);
+      expect(result).toContain('UNAVAILABLE');
+    } finally {
+      await new Promise((done) => server.close(done));
+    }
+  });
+
+  it('en Workers el límite de intentos usa cf-connecting-ip; fuera de Workers no se cree esa cabecera', () => {
+    const headers = new Headers({ 'cf-connecting-ip': '203.0.113.7', 'x-forwarded-for': '198.51.100.1, 203.0.113.7' });
+    expect(clientIp(headers)).toBe('198.51.100.1');
+    vi.stubGlobal('navigator', { userAgent: 'Cloudflare-Workers' });
+    expect(clientIp(headers)).toBe('203.0.113.7');
+    expect(clientIp(new Headers())).toBe('local');
+  });
+});

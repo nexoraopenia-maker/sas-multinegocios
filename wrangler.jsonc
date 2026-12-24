@@ -1,0 +1,35 @@
+// Cloudflare Workers (Next.js con @opennextjs/cloudflare). Documentación: docs/DESPLIEGUE.md → «Cloudflare Workers».
+// Aquí NO va ningún secreto ni valor real: las variables y secretos se crean en Cloudflare (Settings → Variables and
+// Secrets) o con `npx wrangler secret put NOMBRE`.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "sas-multinegocios",
+  // Worker propio que envuelve el de OpenNext para agregar la tarea programada (cron) de SUNAT.
+  "main": "cloudflare/worker.ts",
+  // OpenNext exige nodejs_compat (node:crypto, node:zlib…) y global_fetch_strictly_public; la fecha debe ser >= 2024-09-23.
+  "compatibility_date": "2026-12-17",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  // Conserva las Variables (texto) definidas en el panel de Cloudflare: sin esto, cada `wrangler deploy` las reemplazaría
+  // por las de este archivo (que no tiene). Los Secretos nunca se pierden.
+  "keep_vars": true,
+  "observability": { "enabled": true },
+  // El Worker se llama a sí mismo (requerido por OpenNext y usado por la tarea programada).
+  "services": [
+    { "binding": "WORKER_SELF_REFERENCE", "service": "sas-multinegocios" }
+  ],
+  // Reemplaza a vercel.json: GET /api/cron/sunat una vez al día (11:00 UTC = 6:00 a. m. en Lima).
+  "triggers": { "crons": ["0 11 * * *"] }
+
+  // OPCIONAL (recomendado en producción): Hyperdrive reutiliza conexiones a Neon entre peticiones. Crea uno con
+  //   npx wrangler hyperdrive create sas-multinegocios --caching-disabled --connection-string="<conexión DIRECTA de saas_app>"
+  // IMPORTANTE: con --caching-disabled. La caché de consultas de Hyperdrive es incompatible con RLS por sesión y con datos
+  // que deben leerse al instante (sesiones, stock). Luego descomenta el bloque con el id que devuelve. Sin Hyperdrive la app usa el secreto DATABASE_URL (una conexión nueva
+  // por petición), que también funciona.
+  // , "hyperdrive": [
+  //   { "binding": "HYPERDRIVE", "id": "<ID_DE_HYPERDRIVE>", "localConnectionString": "postgresql://saas_app:...@localhost:5432/..." }
+  // ]
+}

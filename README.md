@@ -25,7 +25,7 @@ npm run db:seed:demo              # lee .env.local
 
 Crea «Tienda Demo» con productos, stock, lotes y casos de alerta. Muestra el usuario y, solo al crearla, la contraseña temporal. Se puede repetir sin duplicar datos. Escribe en la base de `DATABASE_URL`: revisa el host que imprime.
 
-El modo sin conexión (service worker) solo se activa en producción: `npm run build && npm start`.
+El modo sin conexión (service worker) solo se activa en producción: `npm run build:next && npm start` (con Node) o `npm run preview` (como en Cloudflare Workers).
 
 ## Documentación
 

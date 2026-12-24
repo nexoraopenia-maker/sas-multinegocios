@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import { round2, round3 } from './money';
 
-/** Vercel limita el cuerpo de una petición a 4,5 MB. */
+/** Cabe en el límite de cuerpo de cualquier hosting usado (el más estricto, Vercel, admite 4,5 MB). */
 export const MAX_SCAN_BYTES = 4_000_000;
 export const MAX_SCAN_PAGES = 10;
 export const SCAN_MIME = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'] as const;

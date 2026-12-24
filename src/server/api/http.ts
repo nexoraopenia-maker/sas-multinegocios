@@ -6,6 +6,7 @@ import { audit } from '../audit';
 import { needModule, type Ctx } from '../context';
 import { withTenant } from '../db';
 import { AppError, isUniqueViolation } from '../errors';
+import { isWorkers } from '../runtime';
 
 export interface RouteArgs { req: NextRequest; params: Record<string, string>; auth: AuthInfo; ctx: Ctx; token: string; query: Record<string, string> }
 export interface Route {
@@ -30,7 +31,12 @@ export async function body<T extends z.ZodType>(req: NextRequest, schema: T): Pr
   return schema.parse(json);
 }
 
-export const clientIp = (headers: Headers) => headers.get('x-forwarded-for')?.split(',')[0].trim() || headers.get('x-real-ip') || 'local';
+/**
+ * IP del cliente para el límite de intentos. En Cloudflare manda `cf-connecting-ip`, que pone la red y el cliente no puede
+ * falsear (el primer valor de x-forwarded-for sí podría venir inventado). Fuera de Workers esa cabecera no se cree.
+ */
+export const clientIp = (headers: Headers) =>
+  (isWorkers() ? headers.get('cf-connecting-ip') : null) || headers.get('x-forwarded-for')?.split(',')[0].trim() || headers.get('x-real-ip') || 'local';
 
 /** Protección CSRF: las peticiones que modifican datos deben venir del mismo origen. */
 function assertSameOrigin(req: NextRequest) {
