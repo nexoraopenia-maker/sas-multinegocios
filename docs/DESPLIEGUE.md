@@ -1,6 +1,6 @@
-# Guía de despliegue (Neon + Cloudflare Workers o Vercel)
+# Guía de despliegue (Neon + Vercel)
 
-> El despliegue principal es **Cloudflare Workers** (sección «Cloudflare Workers», al final). Las secciones 1 y 2 (base de datos) valen para ambos; las que mencionan Vercel aplican solo si se despliega allí.
+> El despliegue en producción es **Vercel** (sección 3). Cloudflare Workers está **en pausa**: su guía queda al final para retomarlo.
 
 ## 1. Base de datos en Neon
 
@@ -26,7 +26,7 @@ Borra `SUPERADMIN_PASSWORD` de `.env.local` al terminar. Crea el rol `saas_app` 
 
 ## 3. Vercel
 
-1. Sube el proyecto a un repositorio privado e impórtalo en Vercel (framework: Next.js). Comando de build: `npm run build:next` (ya genera Prisma y el service worker; `vercel.json` lo fija). `npm run build` es el de Cloudflare.
+1. Sube el proyecto a un repositorio privado e impórtalo en Vercel (framework: Next.js). El build es `npm run build:next` (genera Prisma y el service worker); lo fija `vercel.json`, así que no pongas otro comando en el panel. **No uses `npm run build`**: es el de Cloudflare.
 2. Variables de entorno (entorno **Production**; usa otra base o rama de Neon para **Preview**):
 
 | Variable | Obligatoria | Uso |
@@ -40,9 +40,15 @@ Borra `SUPERADMIN_PASSWORD` de `.env.local` al terminar. Crea el rol `saas_app` 
 Para el escaneo, además: activa *Agente de IA* en la cuenta y agrega en SuperAdmin → *Modelos de IA* el precio del modelo de OpenAI, escrito exactamente igual que en la variable. El modelo debe aceptar imágenes, PDF y salida estructurada.
 | `DATA_ENCRYPTION_KEY` | Solo SUNAT | `openssl rand -base64 32`. Si se pierde, hay que volver a cargar certificados |
 
-`DIRECT_URL` no hace falta en Vercel: las migraciones se ejecutan aparte.
+`DIRECT_URL`, `SUPERADMIN_EMAIL` y `SUPERADMIN_PASSWORD` **no van en Vercel**: la aplicación no las usa y dan acceso completo. Las migraciones y el alta del SuperAdmin se ejecutan desde tu computadora. Las variables de SUNAT, de la tarea programada y de la consulta RUC/DNI están en sus secciones, más abajo.
 
 3. Despliega y entra a `/login`. Cambia la contraseña del SuperAdmin y crea la primera cuenta.
+
+**Región:** `vercel.json` ejecuta las funciones en `cle1` (Cleveland), la misma zona que la base de Neon (`us-east-2`): cada petición hace varias consultas seguidas. Si la base cambia de región, cambia también este valor.
+
+**Publicar y volver atrás:** `git push` a `main` despliega producción. Si algo falla, en Vercel usa *Instant Rollback* al despliegue anterior (no revierte migraciones).
+
+**Cambiar de dirección** (p. ej. desde `*.workers.dev`): los datos sin conexión se guardan por dirección. Antes de cambiar, cada equipo abre la anterior, espera «En línea» sin pendientes, y luego entra por la nueva (y vuelve a instalar la app).
 
 ## 4. Actualizaciones
 
@@ -133,7 +139,9 @@ No definas `SUNAT_SOAP_URL` ni `SUNAT_CONSULT_URL` en Vercel: existen solo para 
 - Orden recomendado si aún no se aplicó: `npm run db:migrate` (con `DIRECT_URL` de producción) y luego el despliegue.
 - La **auditoría** del negocio es el módulo `audit` (apagado): el SuperAdmin lo activa por cuenta. Nada cambia para las cuentas que no lo activen.
 
-## Cloudflare Workers (2026-12-24)
+## Cloudflare Workers (en pausa desde el 2026-12-24)
+
+> No se usa en producción. Antes de retomarlo: plan Workers Paid, y desactivar el despliegue y el cron de Vercel para no tener dos a la vez. Mientras esté en pausa, mantén el repositorio **desconectado** de Workers Builds y sin cron en Cloudflare.
 
 La app corre en Workers con el adaptador [`@opennextjs/cloudflare`](https://opennext.js.org/cloudflare). Archivos: `wrangler.jsonc`, `open-next.config.ts`, `cloudflare/worker.ts` (entrada y cron).
 

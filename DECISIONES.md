@@ -402,3 +402,10 @@ Tras un error 1102 de un cliente (límite de recursos: peticiones cortadas a los
 - **Pantallas como archivos estáticos:** `scripts/static-pages.mjs` (parte de `npm run build`). El SuperAdmin no se copia.
 - **Sincronización (`syncDue`):** antes, cada 30 s y en cada cambio de pantalla se descargaba todo. Ahora: al abrir la pestaña o recargar, al reconectar, con «Sincronizar», tras enviar una operación, si hay pendientes o falló el último intento, si este navegador cambió algo (`api()` anota cada POST correcto) y, en reposo, cada 5 minutos y solo con la pestaña visible. El modo soporte sigue cada 30 s (comprueba su caducidad). **Cambio de comportamiento:** lo hecho en otro equipo (stock, precios, funciones habilitadas) tarda hasta 5 minutos en verse; el servidor sigue validando cada petición al momento.
 - **Pendiente:** compartir el cliente de Prisma entre peticiones (con conexiones por petición). No se hace hasta probarlo en Workers.
+
+## Vuelta a Vercel; Cloudflare Workers en pausa (2026-12-24)
+Decisión del usuario tras los cortes por límite de CPU en Workers (error 1102, plan sin pago) y reactivar **Vercel Pro**. **Sin cambios de esquema ni de datos.**
+- **Producción:** Vercel, con `npm run build:next` (`vercel.json`). Las funciones pasan de `iad1` a **`cle1`**, la zona de la base (`us-east-2`). Efecto sin medir.
+- **Cloudflare se conserva inactivo** (no se revierte): `wrangler.jsonc` (incluido Smart Placement), `cloudflare/`, `open-next.config.ts`, `scripts/static-pages.mjs`, `scripts/check-worker-env.mjs` y los scripts `build`, `preview` y `deploy`. Vercel los ignora. El repositorio debe quedar desconectado de Workers Builds y sin cron allí.
+- **Sigue valiendo en Vercel:** la sincronización espaciada (`syncDue`), Next 16.5.3, `fetch` con `redirect: 'manual'` y el generador de Prisma extra (solo se usa al compilar para Cloudflare).
+- **Verificado antes de publicar:** `npm ci` y `npm run build:next` en Node 26 (el del proyecto en Vercel), pruebas y un recorrido local con `next start`. El despliegue en Vercel, pendiente.

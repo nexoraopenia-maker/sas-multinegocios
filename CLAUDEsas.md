@@ -12,7 +12,7 @@ Reglas de negocio no negociables:
 ## 2. Stack
 - Next.js (App Router) + TypeScript estricto.
 - **Neon (PostgreSQL serverless)** con Prisma. Si se propone otro ORM, documentarlo en `DECISIONES.md`.
-- Despliegue en **Cloudflare Workers** (desde 2026-12-24, ver `DECISIONES.md`; la configuración de Vercel se conserva). **Render solo si es estrictamente necesario** (por ejemplo, un worker o tareas programadas); justificar cada uso en `DECISIONES.md`.
+- Despliegue en **Vercel** (plan Pro; funciones en `cle1`, la región de la base). La configuración de Cloudflare Workers se conserva **en pausa** (ver `DECISIONES.md`, 2026-12-24). **Render solo si es estrictamente necesario** (por ejemplo, un worker o tareas programadas); justificar cada uso en `DECISIONES.md`.
 - Variables de entorno separadas por entorno (desarrollo y producción), con `.env.example` siempre actualizado. Nunca commitear secretos.
 
 ## 3. Arquitectura y aislamiento multi-tenant
@@ -107,9 +107,9 @@ Ventas por periodo, sucursal, vendedor y producto; valorización de inventario; 
 |---|---|
 | Instalar (genera Prisma) | `npm install` |
 | Desarrollo (sin service worker) | `npm run dev` |
-| Build para Cloudflare Workers (el que ejecuta Cloudflare) | `npm run build` (luego `npx wrangler deploy`) |
-| Probar el Worker en local · publicar | `npm run preview` · `git push` a `main` (no desplegar desde una carpeta con `.env`, ver `docs/DESPLIEGUE.md`) |
-| Build con Node + service worker | `npm run build:next` y `npm start` |
+| Build de producción + service worker (el que ejecuta Vercel) | `npm run build:next` y `npm start` |
+| Publicar | `git push` a `main` (despliega Vercel) |
+| Cloudflare Workers, en pausa: build · prueba local | `npm run build` · `npm run preview` |
 | Lint / tipos | `npm run lint` · `npm run typecheck` |
 | Pruebas (requiere `TEST_DATABASE_URL` y `TEST_DIRECT_URL`; borra esa base) | `npm test` |
 | Aplicar migraciones | `npm run db:migrate` |
