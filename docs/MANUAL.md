@@ -16,6 +16,8 @@
 | Sin conexión | Puedes seguir trabajando |
 | N rechazadas | El servidor no aceptó alguna operación: tócalo para ver el motivo |
 
+**Actualización de datos:** tus ventas y cambios se envían al momento. Lo que hacen otras cajas (stock, precios, permisos) llega solo en un máximo de 5 minutos; para verlo ya, toca el indicador de conexión → **Sincronizar**, o recarga la página.
+
 **Trabajar sin internet**
 - Antes, ingresa al menos una vez con conexión en ese equipo y esa sucursal.
 - Funciona: vender, abrir y cerrar caja, ingresar mercadería, solicitar ajustes y conteos, pedir, enviar y recibir traslados, ver inventario y alertas.

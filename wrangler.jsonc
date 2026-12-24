@@ -19,6 +19,10 @@
   // Conserva las Variables (texto) definidas en el panel de Cloudflare: sin esto, cada `wrangler deploy` las reemplazaría
   // por las de este archivo (que no tiene). Los Secretos nunca se pierden.
   "keep_vars": true,
+  // Smart Placement: el Worker se ejecuta cerca de la base de datos (Neon) y no cerca del usuario. Cada petición hace
+  // varias consultas seguidas, así que acortar ese viaje es lo que más reduce la espera. Los archivos estáticos se
+  // siguen sirviendo desde el borde.
+  "placement": { "mode": "smart" },
   "observability": { "enabled": true },
   // El Worker se llama a sí mismo (requerido por OpenNext y usado por la tarea programada).
   "services": [

@@ -1,9 +1,9 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { clientIp } from '@/server/api/http';
 import { resetLookupState, testLookup } from '@/server/domain/ruc';
@@ -69,6 +69,30 @@ describe('compatibilidad con Cloudflare Workers', () => {
       expect(check({}, 'deploy').status).toBe(0);
       expect(check({ AI_MODEL: '' }, 'deploy').status).toBe(0);
       expect(check(null, 'deploy').status).toBe(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('copia las pantallas estáticas de la app (nunca el SuperAdmin) y falla si una dejó de ser estática', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'static-pages-'));
+    const put = (path: string, text = 'x') => { mkdirSync(dirname(join(dir, path)), { recursive: true }); writeFileSync(join(dir, path), text); };
+    const run = () => spawnSync(process.execPath, ['scripts/static-pages.mjs', dir], { encoding: 'utf8' });
+    try {
+      put('src/app/app/page.tsx'); put('src/app/app/pos/page.tsx'); put('src/app/super/page.tsx');
+      put('.next/server/app/app.html', 'inicio'); put('.next/server/app/app/pos.html', 'vender'); put('.next/server/app/login.html');
+      put('.next/server/app/manifest.webmanifest.body', '{}'); put('.next/server/app/super.html'); put('.open-next/assets/sw.js');
+      expect(run().status).toBe(0);
+      const assets = join(dir, '.open-next/assets');
+      expect(readFileSync(join(assets, 'app.html'), 'utf8')).toBe('inicio');
+      expect(readFileSync(join(assets, 'app/pos.html'), 'utf8')).toBe('vender');
+      expect(existsSync(join(assets, 'login.html'))).toBe(true);
+      expect(existsSync(join(assets, 'manifest.webmanifest'))).toBe(true);
+      expect(existsSync(join(assets, 'super.html'))).toBe(false);
+      put('src/app/app/caja/page.tsx');
+      const r = run();
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain('app/caja.html');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

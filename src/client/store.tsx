@@ -3,9 +3,17 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { Operation, OperationType, Payload } from '@/shared/operations';
 import type { Permission } from '@/shared/permissions';
 import type { DeviceDto, SessionUser, Snapshot } from '@/shared/snapshot';
-import { api, ApiError, errorText, OfflineError } from './api';
+import { syncDue, SYNC_TICK_MS } from '@/shared/sync-policy';
+import { api, ApiError, changedAt, errorText, OfflineError } from './api';
 import { kvDeletePrefix, kvGet, kvSet, kvUpdate, outboxAll, outboxDelete, outboxPut, saveSnapshot, type OutboxItem } from './idb';
 import { applyPending } from './local';
+
+/** Primera vez en esta pestaña o recarga pedida por el usuario (no un simple cambio de pantalla). */
+function justOpened() {
+  const first = !sessionStorage.getItem('sync:abierta');
+  sessionStorage.setItem('sync:abierta', '1');
+  return first || (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type === 'reload';
+}
 
 /** Borra del navegador lo descargado de un negocio (al salir de soporte o cerrar sesión). */
 export async function clearLocalBusinessData() {
@@ -55,6 +63,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const running = useRef<Promise<void> | null>(null);
   const again = useRef(false);
   const lastSeq = useRef(0);
+  const failed = useRef(false);
+  // Se decide una sola vez por carga de página, aunque el efecto se repita (cambio de sucursal o de permisos).
+  const opening = useRef<boolean | null>(null);
 
   const keys = useCallback((u: SessionUser, b: string) => ({ snapshot: `snapshot:${u.tenantId}:${u.id}:${b}`, device: `device:${u.tenantId}:${b}` }), []);
   const mine = useCallback(async (u: SessionUser) => (await outboxAll()).filter((i) => i.tenantId === u.tenantId && i.userId === u.id), []);
@@ -87,7 +98,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       } catch (e) {
         if (e instanceof OfflineError || (e instanceof ApiError && e.status >= 500)) {
           const cached = await kvGet<SessionUser>('user');
-          if (cached && new Date(cached.sessionExpiresAt) > new Date()) { current = cached; setOnline(false); }
+          if (cached && new Date(cached.sessionExpiresAt) > new Date()) { current = cached; setOnline(false); failed.current = true; }
           else { setBlocked('Sin conexión y sin una sesión vigente en este dispositivo. Conéctate para ingresar.'); return; }
         } else if (e instanceof ApiError && e.status === 401) { location.href = '/login'; return; }
         else { await handleAuthError(e); setBlocked((b) => b || errorText(e)); return; }
@@ -148,9 +159,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (interrupted || !results.length) throw new Error('El servidor no pudo completar la sincronización. Se reintentará.');
     }
     // 2) Traer datos frescos y retirar lo ya aplicado.
+    const startedAt = Date.now();
     const fresh = await api<Snapshot>(`sync/pull?branchId=${encodeURIComponent(branchId)}&deviceKey=${deviceKey.current}`);
     const applied = (await mine(user)).filter((i) => i.status === 'SENT').map((i) => i.id);
     await saveSnapshot(k.snapshot, fresh, applied);
+    // Bajo el mismo prefijo que los datos: al borrarlos (salir, suspensión) se borra también.
+    await kvSet(`${k.snapshot}:at`, startedAt);
     setSnapshot(fresh);
     await reloadOutbox(user);
     // Refresca permisos y funciones habilitadas por el SuperAdmin.
@@ -171,8 +185,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           // Un solo envío a la vez entre pestañas; la idempotencia cubre el resto.
           await (navigator.locks ? navigator.locks.request('saas-sync', syncOnce) : syncOnce());
         } while (again.current);
+        failed.current = false;
         setOnline(true); setSyncError(''); setAuthNeeded(false);
       } catch (e) {
+        failed.current = true;
         if (e instanceof OfflineError) setOnline(false);
         else { setSyncError(errorText(e)); await handleAuthError(e); }
       } finally {
@@ -184,13 +200,24 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return running.current;
   }, [syncOnce, handleAuthError]);
 
+  /** Sincroniza solo si toca (ver sync-policy): así cambiar de pantalla o dejar la app abierta casi no gasta servidor. */
+  const syncIfDue = useCallback(async () => {
+    if (!user || !branchId || document.visibilityState !== 'visible') return;
+    // El soporte comprueba en cada vuelta que su acceso siga vigente.
+    if (user.support) return sync();
+    const [items, pulledAt] = await Promise.all([mine(user), kvGet<number>(`${keys(user, branchId).snapshot}:at`)]);
+    const state = { now: Date.now(), pulledAt: pulledAt ?? null, pending: items.filter((i) => i.status === 'PENDING').length, changedAt: changedAt(), failed: failed.current };
+    if (syncDue(state)) await sync();
+  }, [user, branchId, keys, mine, sync]);
+
   useEffect(() => {
     if (!user || !branchId) return;
-    void sync();
+    opening.current ??= justOpened();
+    if (opening.current) { opening.current = false; void sync(); } else void syncIfDue();
     const on = () => void sync();
     const off = () => setOnline(false);
-    const timer = setInterval(on, 30_000);
-    const visible = () => { if (document.visibilityState === 'visible') on(); };
+    const timer = setInterval(() => void syncIfDue(), SYNC_TICK_MS);
+    const visible = () => void syncIfDue();
     window.addEventListener('online', on);
     window.addEventListener('offline', off);
     document.addEventListener('visibilitychange', visible);
@@ -200,7 +227,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       window.removeEventListener('offline', off);
       document.removeEventListener('visibilitychange', visible);
     };
-  }, [user, branchId, sync]);
+  }, [user, branchId, sync, syncIfDue]);
 
   const enqueue = useCallback(async <T extends OperationType>(type: T, payload: Payload<T>) => {
     if (!user) throw new Error('Sin sesión');

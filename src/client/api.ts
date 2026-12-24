@@ -5,6 +5,10 @@ export class OfflineError extends Error {
   constructor() { super('Sin conexión. Esta acción requiere internet.'); }
 }
 
+const CHANGED_KEY = 'datos-cambiados';
+/** Última vez que este navegador cambió algo en el servidor: la próxima sincronización no espera al intervalo de reposo. */
+export const changedAt = () => Number(localStorage.getItem(CHANGED_KEY) ?? 0);
+
 export async function api<T = unknown>(path: string, options: { body?: unknown; form?: FormData; timeout?: number } = {}): Promise<T> {
   const post = options.body !== undefined || options.form !== undefined;
   let res: Response;
@@ -20,6 +24,7 @@ export async function api<T = unknown>(path: string, options: { body?: unknown; 
   }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new ApiError(data.error ?? `Error ${res.status}`, res.status, data.code ?? 'ERROR');
+  if (post && !path.startsWith('sync/') && !path.startsWith('auth/')) localStorage.setItem(CHANGED_KEY, String(Date.now()));
   return data as T;
 }
 

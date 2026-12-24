@@ -138,7 +138,7 @@ No definas `SUNAT_SOAP_URL` ni `SUNAT_CONSULT_URL` en Vercel: existen solo para 
 La app corre en Workers con el adaptador [`@opennextjs/cloudflare`](https://opennext.js.org/cloudflare). Archivos: `wrangler.jsonc`, `open-next.config.ts`, `cloudflare/worker.ts` (entrada y cron).
 
 ### Requisitos
-- **Plan Workers Paid.** El Worker pesa unos 5 MB comprimidos (el plan gratuito admite 3 MB) y el plan gratuito limita la CPU a 10 ms por petición, que no alcanza ni para verificar una contraseña.
+- **Plan Workers Paid.** El plan gratuito limita la CPU a 10 ms por petición, que no alcanza ni para verificar una contraseña: Cloudflare tolera excesos sueltos y, cuando son constantes, corta con el **error 1102**. Tras subir de plan, **vuelve a desplegar** (las versiones ya publicadas conservan el límite gratuito). El tamaño no es el problema: el límite es de 64 MiB sin comprimir en ambos planes.
 - Base de datos preparada (secciones 1 y 2) y migraciones aplicadas **desde tu computadora** (`npm run db:migrate`): el build de Cloudflare no toca la base.
 
 ### Conectar el repositorio (Workers Builds)
@@ -211,6 +211,11 @@ Crea `.dev.vars` **antes** del primer `preview`: sin él, wrangler carga `.env.l
 
 ### Hyperdrive (opcional)
 Sin él, cada petición abre su conexión a Neon (funciona, con algo más de latencia). Para reutilizar conexiones, crea la configuración **con `--caching-disabled`** y la conexión directa (sin `-pooler`) de `saas_app`, y descomenta el bloque `hyperdrive` de `wrangler.jsonc`.
+
+### Rendimiento
+- **Smart Placement** (`placement.mode = smart` en `wrangler.jsonc`): Cloudflare ejecuta el Worker cerca de la base. Decide solo, después de observar tráfico.
+- **Pantallas estáticas:** `npm run build` termina con `scripts/static-pages.mjs`, que copia las pantallas de la app y el inicio de sesión a los archivos estáticos: se sirven sin ejecutar el Worker. El build falla si una deja de ser HTML fijo. **Publica siempre con `npm run build`** (no con `opennextjs-cloudflare build` suelto, que omite ese paso).
+- **Sincronización:** en reposo, cada 5 minutos y nunca con la pestaña oculta (`src/shared/sync-policy.ts`).
 
 ### Verificación después de desplegar
 Además de la sección 7: `/super/consulta` → «Probar consulta» (si usas RUC/DNI), emitir una boleta en **Beta** antes de Producción y revisar Observability en Cloudflare (errores de CPU o de conexión).
