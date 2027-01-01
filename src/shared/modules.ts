@@ -20,6 +20,7 @@ export const MODULE_DEFS = {
   audit: { label: 'Auditoría de cambios', hint: 'El administrador consulta anulaciones, cambios de precio, ingresos, ajustes y módulos de su negocio', on: false },
   buyerLookup: { label: 'Consulta automática de RUC / DNI', hint: 'Autocompleta razón social, nombre y dirección al cobrar. Las cuentas con SUNAT activa ya la tienen; requiere el proveedor configurado en el servidor', on: false },
   purchaseScan: { label: 'Escaneo de comprobantes con IA', hint: 'Requiere también el agente de IA activo y su precio configurado', on: false },
+  mailReceipts: { label: 'Envío de comprobantes por correo', hint: 'Manda el PDF adjunto al correo del cliente. Requiere el servicio de correo configurado en el servidor', on: false },
 } as const satisfies Record<string, { label: string; hint: string; on: boolean }>;
 
 export type ModuleKey = keyof typeof MODULE_DEFS;

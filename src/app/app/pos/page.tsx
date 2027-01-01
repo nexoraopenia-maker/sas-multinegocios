@@ -179,8 +179,9 @@ export default function Pos() {
     const number = await nextNumber();
     const items = cart.map((l) => ({ variantId: l.variantId, quantity: n(l.quantity), unitPrice: round2(unit(l)), discount: round2(n(l.discount)), lotId: l.lotId || null }));
     const buyerData = buyerPayload(buyer, () => crypto.randomUUID(), true);
+    const saleId = crypto.randomUUID();
     const outcome = await submit('sale.create', {
-      saleId: crypto.randomUUID(), branchId, series: device!.series, number, cashSessionId: s.cashSession?.id ?? null,
+      saleId, branchId, series: device!.series, number, cashSessionId: s.cashSession?.id ?? null,
       customer: buyerData.customer, customerId: buyerData.customerId, items, payments: applied, fiscalDoc: fiscalDoc || null,
       credit: onCredit ? { dueDate: dueDate || null, installments } : null,
     });
@@ -192,6 +193,8 @@ export default function Pos() {
           : `No se emitió el comprobante electrónico: ${result?.fiscalReason ?? 'revisa la configuración'}. Se registró como comprobante interno.`;
     const branch = s.branches.find((b) => b.id === branchId);
     setReceipt({
+      // Sin conexión la venta aún no existe en el servidor: no se puede enviar por correo desde allí.
+      id: outcome.state === 'queued' ? undefined : saleId,
       series: device!.series, number, occurredAt: new Date().toISOString(), user: user.name, branch: branch?.name ?? '', branchAddress: branch?.address, fiscal: result?.fiscalDocument,
       customer: buyerData.shown, subtotal: totals.subtotal, discount: totals.discount, total: totals.total, payments: applied, change,
       items: items.map((i, k) => ({ ...i, description: byId.get(i.variantId)!.label, brand: byId.get(i.variantId)!.product.brand, total: totals.lines[k] })), pending: outcome.state === 'queued', fiscalNote,

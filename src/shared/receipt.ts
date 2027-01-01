@@ -19,6 +19,8 @@ export interface SaleFiscal {
 
 /** Datos de una venta para imprimirla o generar su PDF. */
 export interface ReceiptData {
+  /** Venta ya registrada en el servidor: permite enviarla por correo. */
+  id?: string;
   series: string; number: number; occurredAt: string; status?: string; user: string; branch: string; branchAddress?: string;
   customer?: { name: string; docNumber: string; phone: string; email: string; address?: string } | null;
   items: { description: string; quantity: number; unitPrice: number; discount: number; total: number; /** Solo se muestra en el PDF. */ brand?: string }[];

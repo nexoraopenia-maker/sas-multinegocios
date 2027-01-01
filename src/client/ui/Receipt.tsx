@@ -57,7 +57,8 @@ export function Receipt({ data, settings, logo, phones, branchId = '' }: { data:
         {sharing(`https://wa.me/${phone.length === 9 ? `51${phone}` : phone}?text=${share}`, 'WhatsApp (solo texto)')}
         {sharing(`mailto:${data.customer?.email ?? ''}?subject=${encodeURIComponent(`${model.title} ${number}`)}&body=${share}`, 'Correo (solo texto)')}
       </div>
-      <PdfActions name={pdfFileName(number)} load={loadPdf} loadKey={JSON.stringify([data, format, settings, phones, branchId, logo?.length])} message={message} phone={phone} email={data.customer?.email} />
+      <PdfActions name={pdfFileName(number)} load={loadPdf} loadKey={JSON.stringify([data, format, settings, phones, branchId, logo?.length])} message={message} phone={phone} email={data.customer?.email}
+        mail={data.id ? { path: `sales/${data.id}/email`, format } : undefined} />
       {data.fiscalNote && <p className="no-print msg info">{data.fiscalNote}</p>}
       <article className={`receipt print-area ${format}`}>
         <header>

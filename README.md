@@ -11,6 +11,7 @@ npm install
 cp .env.example .env.local        # completa DATABASE_URL y DIRECT_URL
 npm run db:migrate                # crea tablas, RLS y el rol saas_app
 npm run db:role                   # asigna al rol la contraseña de DATABASE_URL
+# Con una base no local, estos comandos piden CONFIRM_REMOTE_DB=<servidor> (docs/DESPLIEGUE.md)
 npm run superadmin:create         # usa SUPERADMIN_EMAIL / SUPERADMIN_PASSWORD
 npm run dev                       # http://localhost:3000
 ```

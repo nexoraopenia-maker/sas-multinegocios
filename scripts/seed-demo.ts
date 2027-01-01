@@ -17,6 +17,7 @@ import { createAccount, updateFeatures } from '../src/server/platform';
 import { categoryTemplates, type AttributeValues } from '../src/shared/attributes';
 import { parseFeatures } from '../src/shared/features';
 import { permissionsFor } from '../src/shared/permissions';
+import { assertSafeDbTarget } from '../src/shared/db-target';
 import { addDays, todayISO } from '../src/shared/stock';
 
 export const DEMO_BUSINESS = 'Tienda Demo';
@@ -216,11 +217,13 @@ export async function seedDemo(options: { email?: string; password?: string } = 
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const confirmed = process.env.CONFIRM_REMOTE_DB;
   for (const f of ['.env.local', '.env']) if (existsSync(f)) process.loadEnvFile(f);
   try {
     if (!process.env.DATABASE_URL) throw new Error('Falta DATABASE_URL (ver .env.example)');
     const url = new URL(process.env.DATABASE_URL);
     console.log(`Base de datos: ${url.host}${url.pathname}`);
+    assertSafeDbTarget(process.env.DATABASE_URL, 'db:seed:demo', confirmed);
     const r = await seedDemo({ email: process.env.DEMO_ADMIN_EMAIL, password: process.env.DEMO_ADMIN_PASSWORD });
     console.log(`\n"${DEMO_BUSINESS}" lista: ${r.products} productos, ${r.variants} variantes (${r.created} productos creados ahora).`);
     console.log(`Usuario: ${r.email}`);

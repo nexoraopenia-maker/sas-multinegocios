@@ -418,4 +418,23 @@ Un cliente reportó que al compartir una boleta o factura solo salía texto: los
 - Un comprobante anulado antes de enviarse (`VOIDED`) no se imprime con número fiscal: el servidor responde 409 y se descarga como interno desde Ventas.
 - **Compartir:** Web Share con el archivo, preparado antes del toque porque el navegador exige activación del usuario. Sin soporte, descarga y enlaces a WhatsApp o correo para adjuntarlo a mano. No existe servicio de correo, así que no se envía desde el servidor.
 - **Sin módulo nuevo:** es parte del comprobante que ya controlan `pos` y `sunat` (como la exportación CSV en reportes).
-- **Límites:** fuentes estándar (WinAnsi): emojis u otros alfabetos salen como «?». El PDF solo admite logo PNG o JPEG: el dispositivo convierte un WEBP, el servidor lo omite (un logo nuevo ya no se guarda en WEBP). La nota de crédito en PDF solo está en Comprobantes SUNAT. La marca del producto se toma del catálogo actual.
+- **Límites:** fuentes estándar (WinAnsi): emojis u otros alfabetos salen como «?». El PDF solo admite logo PNG o JPEG: un WEBP ya guardado se convierte al dibujar (ver abajo). La nota de crédito en PDF solo está en Comprobantes SUNAT. La marca del producto se toma del catálogo actual.
+
+## Cierre de riesgos del PDF, bases remotas y correo (2027-01-01)
+**Sin cambios de esquema.**
+
+### Logo WEBP
+- `pdfSafeLogo` (`src/server/images.ts`) lo convierte a PNG al generar el PDF en el servidor; el dispositivo ya lo hacía con canvas. No se reescribe lo guardado. Si la conversión falla, el PDF sale sin logo y queda un aviso en el registro.
+- **Dependencia declarada:** `sharp` (Apache-2.0), que ya venía como opcional de Next. En la compilación para Cloudflare se sustituye por `cloudflare/no-sharp.ts` (es nativo): allí el logo WEBP se omitiría.
+
+### Compartir
+- `shareFile` (`src/client/share.ts`) distingue enviado, cancelado (`AbortError`, no hace nada), doble toque (`InvalidStateError`), sin soporte y fallo. Solo los dos últimos descargan el PDF y explican cómo adjuntarlo.
+
+### Bases remotas
+- `src/shared/db-target.ts`: toda base no local exige `CONFIRM_REMOTE_DB=<servidor>` escrito en la terminal (se lee antes de cargar los `.env`) para migraciones y escrituras de la CLI de Prisma (`prisma.config.ts`), `db:role`, `superadmin:create`, la semilla demo y las pruebas. `prisma generate` y el build no cambian. `npm run dev`/`start` solo avisan (`src/instrumentation.ts`).
+- **Cambio de comportamiento:** migrar producción ahora pide esa confirmación. Las pruebas fijan además `DIRECT_URL` a la base de pruebas.
+
+### Correo con el PDF adjunto
+- **Doble llave:** módulo `mailReceipts` (nace apagado) y `MAIL_HTTP_URL`, `MAIL_HTTP_TOKEN`, `MAIL_FROM`. Sin ambas no hay botón ni envío.
+- Rutas `GET mail`, `POST sales/:id/email` y `POST sunat/documents/:id/email`: permisos iguales a los del PDF, que se genera en el servidor. Prohibido en modo soporte. Auditoría `receipt.email` antes de enviar (con el destinatario) y tope de 100 por negocio y hora. Sin reintentos ni cola: es una acción en línea.
+- Formato de Resend, sin librería; **no probado contra un proveedor real**.

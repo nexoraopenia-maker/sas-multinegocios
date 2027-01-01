@@ -13,6 +13,8 @@ const securityHeaders = [
 // Mismas clases y tipos; solo cambia cómo se carga el compilador de consultas.
 const cloudflare = process.env.CLOUDFLARE_BUILD === '1';
 const prismaClient = { '@/generated/prisma/client': './src/generated/prisma-workerd/client' };
+// `sharp` es nativo y no corre en Workers (ver cloudflare/no-sharp.ts).
+const workerAliases = { ...prismaClient, sharp: './cloudflare/no-sharp.ts' };
 // El cargador de WebAssembly de Turbopack hace que Next trace TODO el proyecto (≈65 000 archivos). OpenNext arma con esa
 // lista los módulos .wasm del Worker, así que entrarían las herramientas de desarrollo (CLI de Prisma con PGlite,
 // wrangler, miniflare…: decenas de MB que nunca se ejecutan) y el Worker superaría el límite de tamaño de Cloudflare.
@@ -29,7 +31,7 @@ const devOnly = [
 const nextConfig: NextConfig = {
   poweredByHeader: false,
   serverExternalPackages: ['exceljs', '@prisma/client', 'pg'],
-  ...(cloudflare ? { turbopack: { resolveAlias: prismaClient }, outputFileTracingExcludes: { '*': devOnly } } : {}),
+  ...(cloudflare ? { turbopack: { resolveAlias: workerAliases }, outputFileTracingExcludes: { '*': devOnly } } : {}),
   async headers() {
     return [
       { source: '/:path*', headers: securityHeaders },

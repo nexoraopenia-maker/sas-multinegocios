@@ -12,17 +12,45 @@
 
 > La aplicación **debe** conectarse como `saas_app`. El propietario de Neon puede saltarse Row Level Security; si se usa en `DATABASE_URL`, la aplicación se niega a funcionar.
 
-## 2. Inicializar la base (desde tu computadora)
+## Entornos y seguridad: `.env.local`, pruebas y producción
+
+**`.env.local` es para desarrollo: apúntalo a una base local** (o a una rama de Neon solo para desarrollar). `npm run dev`, `npm start` y los scripts lo leen solos; si contiene las cadenas de producción, cada venta de prueba queda escrita en la cuenta real.
+
+| Archivo o variable | Para qué | Base |
+|---|---|---|
+| `.env.local` → `DATABASE_URL`, `DIRECT_URL` | Desarrollo | Local o rama de desarrollo |
+| `.env.local` → `TEST_DATABASE_URL`, `TEST_DIRECT_URL` | `npm test` (**borra el esquema**) | Local, con `test` en el nombre |
+| `~/sas-produccion.env` (**fuera del repositorio**) | Migraciones y altas en producción | Producción |
+| Panel de Vercel | La aplicación publicada | Producción (`DATABASE_URL`, sin `DIRECT_URL`) |
+
+**Bloqueo de bases remotas.** Migrar (`db:migrate`, `prisma migrate …`, `db push`), `db:role`, `superadmin:create`, `db:seed:demo` y `npm test` se detienen si la base **no es local**, y muestran el servidor. Para continuar hay que escribirlo delante del comando, en la terminal (en un archivo `.env` se ignora):
+
+```bash
+CONFIRM_REMOTE_DB=ep-xxxx.region.aws.neon.tech npm run db:migrate
+```
+
+El servidor de `DIRECT_URL` (migraciones, `db:role`) y el de `DATABASE_URL` (`superadmin:create`, semilla) suelen ser distintos: usa el que indique el mensaje. El bloqueo no protege `npm run dev` ni `npm start`, que solo **avisan** al arrancar si la base es remota, ni herramientas externas (`psql`, consola de Neon).
+
+Base local para desarrollo (PostgreSQL instalado):
+
+```bash
+createdb saas_dev && createdb saas_test
+cp .env.example .env.local   # DATABASE_URL=postgresql://saas_app:CLAVE@localhost:5432/saas_dev y DIRECT_URL con tu usuario propietario
+npm run db:migrate && npm run db:role && npm run superadmin:create
+```
+
+## 2. Inicializar la base de producción (desde tu computadora)
+
+Crea `~/sas-produccion.env` (`chmod 600`) con `DATABASE_URL`, `DIRECT_URL`, `SUPERADMIN_EMAIL` y `SUPERADMIN_PASSWORD` de producción, **entre comillas**. Los paréntesis hacen que esas variables duren solo ese comando:
 
 ```bash
 npm install
-cp .env.example .env.local     # DATABASE_URL, DIRECT_URL, SUPERADMIN_EMAIL, SUPERADMIN_PASSWORD
-npm run db:migrate
-npm run db:role
-npm run superadmin:create
+(set -a; . ~/sas-produccion.env; set +a; CONFIRM_REMOTE_DB=<servidor directo>  npm run db:migrate)
+(set -a; . ~/sas-produccion.env; set +a; CONFIRM_REMOTE_DB=<servidor directo>  npm run db:role)
+(set -a; . ~/sas-produccion.env; set +a; CONFIRM_REMOTE_DB=<servidor agrupado> npm run superadmin:create)
 ```
 
-Borra `SUPERADMIN_PASSWORD` de `.env.local` al terminar. Crea el rol `saas_app` con estos comandos, no desde la consola de Neon: los roles creados en la consola pueden omitir RLS.
+Borra `SUPERADMIN_PASSWORD` del archivo al terminar. Crea el rol `saas_app` con estos comandos, no desde la consola de Neon: los roles creados en la consola pueden omitir RLS.
 
 ## 3. Vercel
 
@@ -54,7 +82,7 @@ Para el escaneo, además: activa *Agente de IA* en la cuenta y agrega en SuperAd
 
 > Esta versión añade las migraciones `20261128000000_purchase_scan`, `20261201000000_sunat_certificate_expiry` `20261202000000_food_importer` (roles, precio por mayor y cuentas por cobrar) y `20261203000000_credit_limit_wholesale_history` (cupo de crédito, cuotas e historial del precio por mayor) y `20261204000000_installments_restock` (cuotas con estado, modo de mora y registro de reposición) `20261205000000_fiscal_pipeline_imports` (numeración y estados de comprobantes electrónicos, series y órdenes de importación) `20261206000000_sunat_direct_signing` (datos del emisor, XML firmado y constancia CDR) `20261207000000_sunat_contact_email` (correo fiscal del emisor) `20261208000000_support_mode` (modo soporte del SuperAdmin) y `20261209000000_sunat_cron_annulment` (envío automático, notas de crédito, resumen diario y bajas). Aplícalas **antes** de desplegar el código: sin ella fallan las ventas con boleta o factura. Después, `20261210000000_business_logo` (logo del comprobante): sin ella la app funciona, pero no se puede subir el logo ni generar respaldos de cuenta. Igual con `20261211000000_contact_phone` (teléfono de la boleta) y `20261212000000_customer_address` (dirección del cliente en el comprobante): sin ellas la app vende con normalidad, pero no guarda esos datos. Igual con `20261213000000_product_expiry_alert` (días de aviso de vencimiento por producto): sin ella el formulario guarda el producto y las alertas usan los días del negocio, pero no se guarda el aviso propio.
 
-1. Aplica primero las migraciones nuevas: `npm run db:migrate` (con `DIRECT_URL` de producción).
+1. Aplica primero las migraciones nuevas con `DIRECT_URL` de producción y la confirmación (ver «Entornos y seguridad»): `CONFIRM_REMOTE_DB=<servidor> npm run db:migrate`.
 2. Despliega. Los dispositivos descargan la versión nueva al recargar con conexión.
 
 Nunca edites una migración ya aplicada: crea otra. Si una migración futura modifica **datos** de tablas de negocio y tu propietario no omite RLS, deberá fijar `app.tenant_id` o desactivar RLS temporalmente dentro de la propia migración. Las tablas de negocio nuevas necesitan su política RLS y sus `GRANT` (ver la migración `*_rls`).
@@ -79,7 +107,7 @@ Nunca edites una migración ya aplicada: crea otra. Si una migración futura mod
 
 ## 8. Pruebas automáticas
 
-Define `TEST_DATABASE_URL` y `TEST_DIRECT_URL` apuntando a una base cuyo nombre contenga `test` (**se borra en cada ejecución**) y ejecuta `npm test`.
+Define `TEST_DATABASE_URL` y `TEST_DIRECT_URL` apuntando a una base cuyo nombre contenga `test` (**se borra en cada ejecución**) y ejecuta `npm test`. Si esa base no es local (una rama de Neon aparte), confirma su servidor: `CONFIRM_REMOTE_DB=<servidor> npm test`.
 
 
 ## Envío de comprobantes electrónicos
@@ -92,6 +120,13 @@ Por defecto (`SUNAT_MODE=off`) nada se envía: las boletas y facturas quedan en 
 4. Para Producción: registra el certificado en SOL, crea el usuario SOL secundario con el perfil de envío, cambia a series definitivas y entorno Producción, y define `SUNAT_ALLOW_PRODUCTION=true`.
 
 **Por un PSE/OSE:** `SUNAT_MODE=http`, `SUNAT_HTTP_URL` (HTTPS) y `SUNAT_HTTP_TOKEN`; adapta el contrato descrito en `DECISIONES.md`. `SUNAT_MODE=simulation` sirve solo para pruebas y no tiene valor tributario (en producción exige `SUNAT_ALLOW_SIMULATION=true`). El despacho es manual (`/app/comprobantes`) o automático (abajo). Un PSE no recibe resúmenes ni bajas: se hacen en su portal.
+
+## Envío de comprobantes por correo (opcional)
+Apagado mientras no se cumplan **las dos** condiciones; sin ellas no aparece ningún botón.
+1. En Vercel, entorno **Production**: `MAIL_HTTP_URL=https://api.resend.com/emails`, `MAIL_HTTP_TOKEN` (clave del proveedor) y `MAIL_FROM` (p. ej. `Mi tienda <comprobantes@tudominio.pe>`, de un dominio verificado allí). Vuelve a desplegar.
+2. SuperAdmin → cuenta → módulo *Envío de comprobantes por correo*.
+
+El cuerpo sigue el formato de Resend; otro proveedor necesitaría adaptar `src/server/mail/provider.ts`. **Aún no se ha probado contra un proveedor real.** Tope: 100 envíos por negocio y hora; cada uno queda auditado (`receipt.email`). En modo soporte no se envían.
 
 ## Variables de entorno en Vercel (facturación electrónica)
 | Variable | Valor | Nota |

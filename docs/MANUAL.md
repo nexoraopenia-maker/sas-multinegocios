@@ -135,9 +135,10 @@ Un equipo sin conexión se entera de una suspensión la próxima vez que se cone
 - **📤 Enviar PDF:** en celulares y tablets abre la hoja de compartir con el archivo adjunto; elige WhatsApp, correo u otra app y el contacto. Si el equipo no permite compartir archivos (muchas computadoras), el PDF se **descarga** y aparecen *Abrir WhatsApp* y *Abrir correo*: ahí tienes que **adjuntar el archivo descargado** (un enlace no puede adjuntarlo solo).
 - **⬇️ Descargar PDF:** guarda el archivo con el número del comprobante, p. ej. `F001-00000004.pdf`.
 - **Formato:** A4 (por defecto en facturas y notas) o ticket de 80 mm (por defecto en boletas y comprobantes internos); se cambia en la lista de formato.
+- **✉️ Enviar por correo:** manda el PDF adjunto desde el sistema. Solo aparece si el proveedor activó el módulo y configuró el servicio de correo; necesita conexión y que la venta ya esté sincronizada.
 - *WhatsApp (solo texto)* y *Correo (solo texto)* siguen disponibles para mandar un resumen sin archivo.
 - En el punto de venta y en una venta ya abierta el PDF se genera en el equipo (funciona sin conexión, aunque enviarlo necesita internet). *Comprobantes SUNAT* necesita conexión.
-- El PDF refleja el estado del momento («Pendiente de envío a SUNAT», «Aceptada por SUNAT», anulado…). Tras el envío vuelve a generarlo desde *Ventas* para incluir el valor resumen. Si el logo no aparece en el PDF de *Comprobantes SUNAT*, vuelve a subirlo en *Configuración → Negocio*.
+- El PDF refleja el estado del momento («Pendiente de envío a SUNAT», «Aceptada por SUNAT», anulado…). Tras el envío vuelve a generarlo desde *Ventas* para incluir el valor resumen.
 
 ## Factura electrónica al vender
 1. En *Cobrar*, elige **Factura electrónica** (requiere SUNAT habilitado, configurado y certificado vigente).

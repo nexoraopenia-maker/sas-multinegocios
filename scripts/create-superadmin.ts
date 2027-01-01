@@ -1,6 +1,8 @@
 /** Crea el primer SuperAdmin a partir de variables de entorno. No hay credenciales por defecto. */
 import { existsSync } from 'node:fs';
+import { assertSafeDbTarget } from '../src/shared/db-target';
 
+const confirmed = process.env.CONFIRM_REMOTE_DB;
 for (const f of ['.env.local', '.env']) if (existsSync(f)) process.loadEnvFile(f);
 
 const email = process.env.SUPERADMIN_EMAIL?.trim().toLowerCase();
@@ -9,6 +11,8 @@ if (!email || !password) {
   console.error('Define SUPERADMIN_EMAIL y SUPERADMIN_PASSWORD (ver .env.example).');
   process.exit(1);
 }
+
+assertSafeDbTarget(process.env.DATABASE_URL, 'superadmin:create', confirmed);
 
 const { withPlatform, disconnect } = await import('../src/server/db');
 const { hashPassword, assertPasswordPolicy } = await import('../src/server/password');

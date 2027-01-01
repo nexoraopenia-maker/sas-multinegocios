@@ -110,7 +110,8 @@ export default function Documents() {
           <p>{pdfDoc.buyerName}{pdfDoc.buyerDocNumber && ` · ${pdfDoc.buyerDocNumber}`} · <b>{money(pdfDoc.total)}</b> · {DOC_STATUS_LABELS[pdfDoc.status] ?? pdfDoc.status}</p>
           <Field label="Formato"><select value={format} onChange={(e) => setFormat(e.target.value as PdfFormat)}><option value="a4">A4</option><option value="ticket">Ticket 80 mm</option></select></Field>
           <PdfActions name={pdfFileName(pdfDoc.label)} load={() => fetchFile(`sunat/documents/${pdfDoc.id}/pdf?format=${format}`)} loadKey={`${pdfDoc.id}:${format}:${pdfDoc.status}`}
-            message={`Hola, te envío el comprobante ${pdfDoc.label} por ${money(pdfDoc.total)}.`} />
+            message={`Hola, te envío el comprobante ${pdfDoc.label} por ${money(pdfDoc.total)}.`}
+            mail={{ path: `sunat/documents/${pdfDoc.id}/email`, format }} />
         </Modal>
       )}
 

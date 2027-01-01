@@ -15,6 +15,7 @@ import { categoryInput, deleteProduct, productInput, saveCategory, saveProduct }
 import { importProducts, importTemplate } from '../domain/import';
 import { checkPurchase, purchaseFile } from '../domain/purchases';
 import * as q from '../domain/queries';
+import { emailDocument, emailSale, mailInput, mailStatus } from '../domain/receipt-mail';
 import { documentPdf, salePdf } from '../domain/receipt-pdf';
 import { processOperation, registerDevice, type OpResult } from '../domain/sync';
 import { correctionInput, requestCorrection } from '../domain/fiscal-annul';
@@ -126,6 +127,8 @@ export const routes: Route[] = [
   { method: 'GET', path: 'sales', module: 'pos', handler: async ({ ctx, query }) => q.listSales(ctx, range.parse(query)) },
   { method: 'GET', path: 'sales/:id', module: 'pos', handler: async ({ ctx, params }) => q.saleDetail(ctx, params.id) },
   { method: 'GET', path: 'sales/:id/pdf', module: 'pos', handler: async ({ ctx, params, query }) => { const f = await salePdf(ctx, params.id, pdfQuery.parse(query).format); return file(f.data, 'application/pdf', f.name); } },
+  { method: 'GET', path: 'mail', module: 'mailReceipts', handler: async ({ ctx }) => mailStatus(ctx) },
+  { method: 'POST', path: 'sales/:id/email', module: ['pos', 'mailReceipts'], handler: async ({ req, ctx, params }) => emailSale(ctx, params.id, await body(req, mailInput)) },
   { method: 'GET', path: 'vouchers/:code', module: 'pos', handler: async ({ ctx, params }) => q.findVoucher(ctx, params.code) },
   { method: 'GET', path: 'cash', module: 'cash', handler: async ({ ctx, query }) => q.cashSessions(ctx, range.parse(query)) },
   { method: 'GET', path: 'cash/:id/summary', module: 'cash', handler: async ({ ctx, params }) => q.cashSummary(ctx, params.id) },
@@ -158,6 +161,7 @@ export const routes: Route[] = [
   { method: 'POST', path: 'sunat/certificate/inspect', handler: async ({ req, ctx }) => admin.inspectCertificate(ctx, await body(req, admin.inspectCertificateInput)) },
   { method: 'GET', path: 'sunat/documents', handler: async ({ ctx }) => listDocuments(ctx) },
   { method: 'GET', path: 'sunat/documents/:id/pdf', handler: async ({ ctx, params, query }) => { const f = await documentPdf(ctx, params.id, pdfQuery.parse(query).format); return file(f.data, 'application/pdf', f.name); } },
+  { method: 'POST', path: 'sunat/documents/:id/email', module: 'mailReceipts', handler: async ({ req, ctx, params }) => emailDocument(ctx, params.id, await body(req, mailInput)) },
   { method: 'GET', path: 'sunat/documents/:id/xml', handler: async ({ ctx, params }) => { const f = await documentFile(ctx, params.id, 'xml'); return file(f.data, f.type, f.name); } },
   { method: 'GET', path: 'sunat/documents/:id/cdr', handler: async ({ ctx, params }) => { const f = await documentFile(ctx, params.id, 'cdr'); return file(f.data, f.type, f.name); } },
   { method: 'POST', path: 'sunat/documents/:id/send', handler: async ({ ctx, params }) => sendDocument(ctx, params.id) },

@@ -10,6 +10,7 @@ import { formatDocNumber } from '@/shared/fiscal-docs';
 import type { Ctx } from '../context';
 import { optional, withTenant } from '../db';
 import { conflict, notFound } from '../errors';
+import { pdfSafeLogo } from '../images';
 import { readLogo, readPhones } from './admin';
 import { needFiscalAdmin } from './fiscal-common';
 import { loadSale, readSettings, saleDetail } from './queries';
@@ -20,7 +21,7 @@ async function business(ctx: Ctx) {
   // Fuera de la transacción: si faltara la tabla del logo o del teléfono, el PDF sale sin ellos.
   const [logo, phones] = [await readLogo(ctx), await readPhones(ctx)];
   const settings = await withTenant(ctx.tenantId, (tx) => readSettings(tx, ctx));
-  return { logo, phones, settings };
+  return { logo: await pdfSafeLogo(logo, ctx.tenantId), phones, settings };
 }
 
 async function saleAsDocument(ctx: Ctx, sale: Sale, extra: Awaited<ReturnType<typeof business>>): Promise<PrintDocument> {
@@ -29,8 +30,11 @@ async function saleAsDocument(ctx: Ctx, sale: Sale, extra: Awaited<ReturnType<ty
   return saleDocument({ data, settings: extra.settings, phones: extra.phones, branchId: sale.branchId });
 }
 
-const output = async (doc: PrintDocument, docType: string | undefined, format: PdfFormat | undefined, logo: string) =>
-  ({ name: pdfFileName(doc.number), data: Buffer.from(await renderPdf(doc, format ?? defaultFormat(docType), logo)) });
+const output = async (doc: PrintDocument, docType: string | undefined, format: PdfFormat | undefined, logo: string) => ({
+  name: pdfFileName(doc.number), data: Buffer.from(await renderPdf(doc, format ?? defaultFormat(docType), logo)),
+  /** Para el asunto de un envío por correo. */
+  title: doc.title, number: doc.number, business: doc.header.commercialName || doc.header.legalName || doc.header.name,
+});
 
 export async function salePdf(ctx: Ctx, saleId: string, format?: PdfFormat) {
   const sale = await saleDetail(ctx, saleId);

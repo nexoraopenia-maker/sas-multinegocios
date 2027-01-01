@@ -2,6 +2,7 @@
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
+import { assertSafeDbTarget } from '../src/shared/db-target';
 
 export async function setupAppRole(directUrl: string, appUrl: string) {
   const url = new URL(appUrl);
@@ -21,9 +22,11 @@ export async function setupAppRole(directUrl: string, appUrl: string) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const confirmed = process.env.CONFIRM_REMOTE_DB;
   for (const f of ['.env.local', '.env']) if (existsSync(f)) process.loadEnvFile(f);
   const { DIRECT_URL, DATABASE_URL } = process.env;
   if (!DIRECT_URL || !DATABASE_URL) throw new Error('Faltan DIRECT_URL y DATABASE_URL (ver .env.example)');
+  assertSafeDbTarget(DIRECT_URL, 'db:role', confirmed);
   await setupAppRole(DIRECT_URL, DATABASE_URL);
   console.log('Rol saas_app listo.');
 }
