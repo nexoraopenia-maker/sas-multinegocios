@@ -1,10 +1,12 @@
 'use client';
 import { useState } from 'react';
-import { api, download } from '@/client/api';
+import { api, download, fetchFile } from '@/client/api';
 import { useStore } from '@/client/store';
 import { Empty, Field, Modal, Notice, Page, useAction, useLoad, when } from '@/client/ui/kit';
+import { PdfActions } from '@/client/ui/PdfActions';
 import { annulmentLabel, DOC_STATUS_LABELS, DOC_TYPE_LABELS } from '@/shared/fiscal-docs';
 import { money } from '@/shared/money';
+import { defaultFormat, pdfFileName, type PdfFormat } from '@/shared/receipt';
 
 interface Doc {
   id: string; label: string; docType: string; status: string; detail: string; buyerName: string; buyerDocNumber: string; total: number; attempts: number;
@@ -28,6 +30,8 @@ export default function Documents() {
   const batches = useLoad(() => api<Batch[]>('sunat/batches'), [lastSync]);
   const config = useLoad(() => api<Config>('sunat'), [lastSync]);
   const [correction, setCorrection] = useState<Correction | null>(null);
+  const [pdfDoc, setPdfDoc] = useState<Doc | null>(null);
+  const [format, setFormat] = useState<PdfFormat>('a4');
   const [form, setForm] = useState({ reason: '', amount: '' });
   const { busy, message, run } = useAction();
   const reload = () => { docs.reload(); batches.reload(); config.reload(); };
@@ -65,6 +69,7 @@ export default function Documents() {
             {d.hash && d.hasXml && <small>Hash: {d.hash}</small>}
           </span>
           <b>{d.docType === '07' ? '−' : ''}{money(d.total)}</b>
+          {d.label !== 'Sin numerar' && d.status !== 'VOIDED' && <button className="btn" disabled={!online} onClick={() => { setFormat(defaultFormat(d.docType)); setPdfDoc(d); }}>PDF</button>}
           {d.hasXml && <button className="btn ghost" disabled={busy || !online} onClick={() => file(`sunat/documents/${d.id}/xml`, `${d.label}.xml`)}>XML</button>}
           {d.hasCdr && <button className="btn ghost" disabled={busy || !online} onClick={() => file(`sunat/documents/${d.id}/cdr`, `R-${d.label}.zip`)}>CDR</button>}
           {d.canCredit && <button className="btn" disabled={busy || !online} onClick={() => open(d, 'CREDIT')}>Nota de crédito</button>}
@@ -99,6 +104,15 @@ export default function Documents() {
           })}>{b.status === 'PENDING' ? 'Consultar' : 'Reintentar'}</button>}
         </div>
       ))}
+
+      {pdfDoc && (
+        <Modal title={`${DOC_TYPE_LABELS[pdfDoc.docType] ?? 'Comprobante'} ${pdfDoc.label}`} onClose={() => setPdfDoc(null)}>
+          <p>{pdfDoc.buyerName}{pdfDoc.buyerDocNumber && ` · ${pdfDoc.buyerDocNumber}`} · <b>{money(pdfDoc.total)}</b> · {DOC_STATUS_LABELS[pdfDoc.status] ?? pdfDoc.status}</p>
+          <Field label="Formato"><select value={format} onChange={(e) => setFormat(e.target.value as PdfFormat)}><option value="a4">A4</option><option value="ticket">Ticket 80 mm</option></select></Field>
+          <PdfActions name={pdfFileName(pdfDoc.label)} load={() => fetchFile(`sunat/documents/${pdfDoc.id}/pdf?format=${format}`)} loadKey={`${pdfDoc.id}:${format}:${pdfDoc.status}`}
+            message={`Hola, te envío el comprobante ${pdfDoc.label} por ${money(pdfDoc.total)}.`} />
+        </Modal>
+      )}
 
       {correction && (
         <Modal title={correction.type === 'CREDIT' ? `Nota de crédito de ${correction.doc.label}` : `Anular ${correction.doc.label} en SUNAT`} onClose={() => setCorrection(null)}>

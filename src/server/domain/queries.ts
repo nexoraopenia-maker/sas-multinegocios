@@ -7,6 +7,7 @@ import { readAddresses, readExpiryAlerts, readLogo, readPhones } from './admin';
 import type { AttributeDef, AttributeValues } from '@/shared/attributes';
 import { DEFAULT_LABEL, type LabelFormat, type Snapshot, type SettingsDto } from '@/shared/snapshot';
 import { todayISO } from '@/shared/stock';
+import type { Prisma } from '@/generated/prisma/client';
 import { need, needBranch, type Ctx } from '../context';
 import { withTenant, type Tx, optional } from '../db';
 import { notFound, forbidden } from '../errors';
@@ -158,21 +159,30 @@ export async function saleDetail(ctx: Ctx, id: string) {
     if (!s) throw notFound('Venta');
     needBranch(ctx, s.branchId);
     if (!ctx.permissions.has('reports.view') && s.userId !== ctx.userId) throw forbidden('Solo puedes ver tus ventas');
-    const customer = s.customerId ? await tx.customer.findFirst({ where: { tenantId: ctx.tenantId, id: s.customerId } }) : null;
-    const customerAddress = customer ? await optional(tx, async () => (await tx.customerAddress.findUnique({ where: { tenantId_customerId: { tenantId: ctx.tenantId, customerId: customer.id } } }))?.address ?? '', '') : '';
-    const returns = await tx.saleReturn.findMany({ where: { tenantId: ctx.tenantId, saleId: id } });
-    const vouchers = await tx.voucher.findMany({ where: { tenantId: ctx.tenantId, returnId: { in: returns.map((r) => r.id) } } });
-    const names = await userNames(tx, ctx);
-    return {
-      fiscal: await saleFiscal(tx, ctx, id),
-      id: s.id, branchId: s.branchId, series: s.series, number: s.number, status: s.status, voidReason: s.voidReason,
-      subtotal: Number(s.subtotal), discount: Number(s.discount), total: Number(s.total), occurredAt: s.occurredAt.toISOString(), user: names.get(s.userId) ?? '',
-      customer: customer ? { name: customer.name, docNumber: customer.docNumber, phone: customer.phone, email: customer.email, address: customerAddress } : null,
-      items: s.items.map((i) => ({ id: i.id, variantId: i.variantId, description: i.description, quantity: Number(i.quantity), unitPrice: Number(i.unitPrice), discount: Number(i.discount), total: Number(i.total), returnedQty: Number(i.returnedQty) })),
-      payments: s.payments.map((p) => ({ method: p.method, amount: Number(p.amount), reference: p.reference })),
-      returns: returns.map((r) => ({ id: r.id, total: Number(r.total), reason: r.reason, refundMethod: r.refundMethod, occurredAt: r.occurredAt.toISOString(), voucherCode: vouchers.find((v) => v.returnId === r.id)?.code ?? null })),
-    };
+    return loadSale(tx, ctx, s);
   });
+}
+
+/** Datos completos de una venta ya autorizada (detalle en pantalla y PDF). Quien llama comprueba los permisos. */
+export async function loadSale(tx: Tx, ctx: Ctx, s: Prisma.SaleGetPayload<{ include: { items: true; payments: true } }>) {
+  const id = s.id;
+  const customer = s.customerId ? await tx.customer.findFirst({ where: { tenantId: ctx.tenantId, id: s.customerId } }) : null;
+  const customerAddress = customer ? await optional(tx, async () => (await tx.customerAddress.findUnique({ where: { tenantId_customerId: { tenantId: ctx.tenantId, customerId: customer.id } } }))?.address ?? '', '') : '';
+  const returns = await tx.saleReturn.findMany({ where: { tenantId: ctx.tenantId, saleId: id } });
+  const vouchers = await tx.voucher.findMany({ where: { tenantId: ctx.tenantId, returnId: { in: returns.map((r) => r.id) } } });
+  const names = await userNames(tx, ctx);
+  // La marca no queda en la venta: se toma del producto para el PDF.
+  const variants = await tx.variant.findMany({ where: { tenantId: ctx.tenantId, id: { in: s.items.map((i) => i.variantId) } }, select: { id: true, product: { select: { brand: true } } } });
+  const brands = new Map(variants.map((v) => [v.id, v.product.brand]));
+  return {
+    fiscal: await saleFiscal(tx, ctx, id),
+    id: s.id, branchId: s.branchId, series: s.series, number: s.number, status: s.status, voidReason: s.voidReason,
+    subtotal: Number(s.subtotal), discount: Number(s.discount), total: Number(s.total), occurredAt: s.occurredAt.toISOString(), user: names.get(s.userId) ?? '',
+    customer: customer ? { name: customer.name, docNumber: customer.docNumber, phone: customer.phone, email: customer.email, address: customerAddress } : null,
+    items: s.items.map((i) => ({ id: i.id, variantId: i.variantId, brand: brands.get(i.variantId) ?? '', description: i.description, quantity: Number(i.quantity), unitPrice: Number(i.unitPrice), discount: Number(i.discount), total: Number(i.total), returnedQty: Number(i.returnedQty) })),
+    payments: s.payments.map((p) => ({ method: p.method, amount: Number(p.amount), reference: p.reference })),
+    returns: returns.map((r) => ({ id: r.id, total: Number(r.total), reason: r.reason, refundMethod: r.refundMethod, occurredAt: r.occurredAt.toISOString(), voucherCode: vouchers.find((v) => v.returnId === r.id)?.code ?? null })),
+  };
 }
 
 export async function findVoucher(ctx: Ctx, code: string) {

@@ -194,7 +194,7 @@ export default function Pos() {
     setReceipt({
       series: device!.series, number, occurredAt: new Date().toISOString(), user: user.name, branch: branch?.name ?? '', branchAddress: branch?.address, fiscal: result?.fiscalDocument,
       customer: buyerData.shown, subtotal: totals.subtotal, discount: totals.discount, total: totals.total, payments: applied, change,
-      items: items.map((i, k) => ({ ...i, description: byId.get(i.variantId)!.label, total: totals.lines[k] })), pending: outcome.state === 'queued', fiscalNote,
+      items: items.map((i, k) => ({ ...i, description: byId.get(i.variantId)!.label, brand: byId.get(i.variantId)!.product.brand, total: totals.lines[k] })), pending: outcome.state === 'queued', fiscalNote,
       credit: onCredit ? { balance: creditBalance, dueDate: dueDate || null } : undefined,
     });
     setCart([]); setPaying(false); setFiscalDoc(''); setOnCredit(false); setDueDate(''); setInstallments(1); setBuyer(EMPTY_STATE); setRuc(null);

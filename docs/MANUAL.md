@@ -30,7 +30,7 @@
 1. **Caja → Abrir caja** con el efectivo inicial.
 2. **Vender:** escanea con el lector, usa *Cámara*, o busca por nombre. Ajusta cantidades y descuentos (hay un máximo).
 3. **Cobrar:** elige efectivo, Yape, Plin, tarjeta, transferencia o vale. Con *Pago mixto* combinas medios. En efectivo, anota lo recibido y se calcula el vuelto.
-4. **Confirmar venta** e imprime (ticket o A4) o envía por WhatsApp/correo.
+4. **Confirmar venta** e imprime (ticket o A4) o envía el **PDF** (ver *Comprobantes en PDF*).
 5. En productos con vencimiento, el sistema toma primero el lote que vence antes; puedes elegir otro.
 6. **Caja → Arqueo y cierre:** cuenta el dinero y anota el total de cada medio. La diferencia se muestra al cerrar.
 
@@ -70,7 +70,7 @@ Todo lo anterior, además:
 - **Módulos y botones:** cada negocio ve solo lo que el SuperAdmin le habilitó (ventas, caja, ingreso, ajustes, kárdex, reportes, carga masiva, panel de indicadores y escaneo con IA, además de traslados, asistente y SUNAT). Lo apagado desaparece del menú y el servidor lo rechaza aunque se escriba la dirección. Ni el administrador del negocio puede activarlo: se pide al proveedor.
 - **Boleta y factura electrónicas:** al cobrar aparece *Comprobante* si tu cuenta tiene SUNAT. Requieren un certificado digital **vigente** (Configuración → SUNAT: archivo y contraseña). Sin él, las opciones aparecen deshabilitadas con el motivo y la venta sigue como comprobante interno; en caja y en inventario todo funciona igual. La factura necesita el RUC del cliente. El envío y las anulaciones se explican en *Comprobantes SUNAT*, más abajo.
 - **Accesos rápidos:** abrir caja desde Vender, montos rápidos de apertura, crear sucursal desde Traslados, filtros de stock en Inventario y botones de reposición en las alertas.
-- **SUNAT** (si está activado): las boletas y facturas se envían desde *Comprobantes SUNAT*. Los comprobantes que imprime el sistema siguen siendo internos, sin la representación impresa oficial.
+- **SUNAT** (si está activado): las boletas y facturas se envían desde *Comprobantes SUNAT*.
 
 ## SuperAdmin (dueño del sistema)
 
@@ -128,6 +128,16 @@ Un equipo sin conexión se entera de una suspensión la próxima vez que se cone
 - **Búsqueda al vender:** cada resultado muestra nombre, marca, precio, SKU, stock y datos del producto (p. ej. vehículo compatible).
 - **Autopartes:** no se piden ni se guardan vencimientos salvo en productos con «Controla fecha de vencimiento». Si algunos quedaron marcados por error: *Categorías → Editar → Aplicar este ajuste de vencimiento a todos sus productos*.
 - **Escaneo con IA:** si falla, el mensaje dice la causa (saldo, clave, modelo, límite) y siempre puedes registrar el ingreso a mano.
+
+## Comprobantes en PDF
+
+- **Dónde:** al terminar la venta, en *Ventas* (toca el comprobante) y en *Comprobantes SUNAT* (botón **PDF**, también para notas de crédito).
+- **📤 Enviar PDF:** en celulares y tablets abre la hoja de compartir con el archivo adjunto; elige WhatsApp, correo u otra app y el contacto. Si el equipo no permite compartir archivos (muchas computadoras), el PDF se **descarga** y aparecen *Abrir WhatsApp* y *Abrir correo*: ahí tienes que **adjuntar el archivo descargado** (un enlace no puede adjuntarlo solo).
+- **⬇️ Descargar PDF:** guarda el archivo con el número del comprobante, p. ej. `F001-00000004.pdf`.
+- **Formato:** A4 (por defecto en facturas y notas) o ticket de 80 mm (por defecto en boletas y comprobantes internos); se cambia en la lista de formato.
+- *WhatsApp (solo texto)* y *Correo (solo texto)* siguen disponibles para mandar un resumen sin archivo.
+- En el punto de venta y en una venta ya abierta el PDF se genera en el equipo (funciona sin conexión, aunque enviarlo necesita internet). *Comprobantes SUNAT* necesita conexión.
+- El PDF refleja el estado del momento («Pendiente de envío a SUNAT», «Aceptada por SUNAT», anulado…). Tras el envío vuelve a generarlo desde *Ventas* para incluir el valor resumen. Si el logo no aparece en el PDF de *Comprobantes SUNAT*, vuelve a subirlo en *Configuración → Negocio*.
 
 ## Factura electrónica al vender
 1. En *Cobrar*, elige **Factura electrónica** (requiere SUNAT habilitado, configurado y certificado vigente).

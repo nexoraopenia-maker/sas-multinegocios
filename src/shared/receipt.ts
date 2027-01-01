@@ -1,4 +1,5 @@
-/** Qué dice el comprobante impreso según su condición tributaria. Lo usan la pantalla y las pruebas. */
+/** Qué dice el comprobante impreso según su condición tributaria. Lo usan la pantalla, el PDF y las pruebas. */
+import type { PaymentMethodT } from './operations';
 
 export interface SaleFiscal {
   /** 01 factura | 03 boleta */
@@ -14,6 +15,39 @@ export interface SaleFiscal {
   issuer: { ruc: string; legalName: string; address: string };
   /** Forma de pago declarada en la factura (las boletas no la llevan). */
   payment?: { type: 'Contado' } | { type: 'Crédito'; installments: { amount: number; dueDate: string | null }[] };
+}
+
+/** Datos de una venta para imprimirla o generar su PDF. */
+export interface ReceiptData {
+  series: string; number: number; occurredAt: string; status?: string; user: string; branch: string; branchAddress?: string;
+  customer?: { name: string; docNumber: string; phone: string; email: string; address?: string } | null;
+  items: { description: string; quantity: number; unitPrice: number; discount: number; total: number; /** Solo se muestra en el PDF. */ brand?: string }[];
+  subtotal: number; discount: number; total: number; payments: { method: PaymentMethodT; amount: number }[]; change?: number; pending?: boolean;
+  /** Comprobante electrónico de la venta, si se emitió. */
+  fiscal?: SaleFiscal | null;
+  /** Aviso en pantalla sobre el comprobante electrónico pedido. */
+  fiscalNote?: string;
+  /** Venta al crédito: saldo pendiente de cobro. */
+  credit?: { balance: number; dueDate: string | null };
+}
+
+export type PdfFormat = 'a4' | 'ticket';
+/** A4 para facturas y notas de crédito; ticket de 80 mm para boletas y comprobantes internos. */
+export const defaultFormat = (docType: string | null | undefined): PdfFormat => (docType === '01' || docType === '07' ? 'a4' : 'ticket');
+/** Nombre del archivo: el número del comprobante (F001-00000004.pdf). */
+export const pdfFileName = (number: string) => `${number.replace(/[^A-Za-z0-9-]+/g, '_')}.pdf`;
+
+/** Situación del comprobante ante SUNAT, en palabras para quien lo recibe. */
+export function sunatStatusText(status: string, annulled = false): string {
+  if (annulled) return 'Anulada ante SUNAT';
+  switch (status) {
+    case 'ACCEPTED': return 'Aceptada por SUNAT';
+    case 'ACCEPTED_OBS': return 'Aceptada por SUNAT con observaciones';
+    case 'REJECTED': return 'Rechazada por SUNAT';
+    case 'IN_BATCH': return 'En resumen diario, esperando constancia de SUNAT';
+    case 'VOIDED': return 'No se envió a SUNAT (venta anulada)';
+    default: return 'Pendiente de envío a SUNAT';
+  }
 }
 
 export interface ReceiptModel {

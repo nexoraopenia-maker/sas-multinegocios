@@ -6,27 +6,17 @@ import { receiptNumber } from '@/shared/codes';
 import { formatDocNumber, IGV_RATE } from '@/shared/fiscal-docs';
 import { money } from '@/shared/money';
 import { PAYMENT_LABELS, type PaymentMethodT } from '@/shared/operations';
-import { receiptBuyer, receiptHeader, receiptModel, receiptPhone, type SaleFiscal } from '@/shared/receipt';
+import { defaultFormat, pdfFileName, receiptBuyer, receiptHeader, receiptModel, receiptPhone, type PdfFormat, type ReceiptData } from '@/shared/receipt';
 import type { SettingsDto } from '@/shared/snapshot';
+import { PdfActions, pdfLogo } from './PdfActions';
 
-export interface ReceiptData {
-  series: string; number: number; occurredAt: string; status?: string; user: string; branch: string; branchAddress?: string;
-  customer?: { name: string; docNumber: string; phone: string; email: string; address?: string } | null;
-  items: { description: string; quantity: number; unitPrice: number; discount: number; total: number }[];
-  subtotal: number; discount: number; total: number; payments: { method: PaymentMethodT; amount: number }[]; change?: number; pending?: boolean;
-  /** Comprobante electrónico de la venta, si se emitió. */
-  fiscal?: SaleFiscal | null;
-  /** Aviso en pantalla sobre el comprobante electrónico pedido. */
-  fiscalNote?: string;
-  /** Venta al crédito: saldo pendiente de cobro. */
-  credit?: { balance: number; dueDate: string | null };
-}
+export type { ReceiptData };
 
 const date = (iso: string) => new Date(iso).toLocaleDateString('es-PE', { timeZone: 'America/Lima', day: '2-digit', month: '2-digit', year: 'numeric' });
 const time = (iso: string) => new Date(iso).toLocaleTimeString('es-PE', { timeZone: 'America/Lima', hour: '2-digit', minute: '2-digit', hour12: false });
 
 export function Receipt({ data, settings, logo, phones, branchId = '' }: { data: ReceiptData; settings: SettingsDto; logo?: string; phones?: Record<string, string>; branchId?: string }) {
-  const [format, setFormat] = useState<'ticket' | 'a4'>('ticket');
+  const [format, setFormat] = useState<PdfFormat>(() => defaultFormat(data.fiscal?.docType));
   const model = receiptModel(data.fiscal);
   const fiscal = model.electronic ? data.fiscal! : null;
   const number = fiscal ? formatDocNumber(fiscal.series, fiscal.number) : receiptNumber(data.series, data.number);
@@ -50,15 +40,24 @@ export function Receipt({ data, settings, logo, phones, branchId = '' }: { data:
     ? <button type="button" className="btn" disabled title="Requiere conexión">{label} (sin conexión)</button>
     : <a className="btn" href={href} target="_blank" rel="noreferrer">{label}</a>;
 
+  // El generador de PDF (y su librería) solo se carga cuando hace falta; funciona sin conexión.
+  const loadPdf = async () => {
+    const { renderPdf, saleDocument } = await import('@/shared/receipt-pdf');
+    const bytes = await renderPdf(saleDocument({ data, settings, phones, branchId }), format, await pdfLogo(logo));
+    return new Blob([bytes as BlobPart], { type: 'application/pdf' });
+  };
+  const message = `Hola, te envío tu ${model.title.toLowerCase()} ${number} por ${money(data.total)}. ${head.name}`.trim();
+
   return (
     <div className="stack">
       <style>{format === 'ticket' ? `@page{size:80mm ${ticketHeight}mm;margin:3mm}` : '@page{size:A4;margin:15mm}'}</style>
       <div className="row no-print">
         <select value={format} onChange={(e) => setFormat(e.target.value as 'ticket' | 'a4')} aria-label="Formato"><option value="ticket">Ticket 80 mm</option><option value="a4">A4</option></select>
         <button type="button" className="btn primary" onClick={() => window.print()}>🖨️ Imprimir</button>
-        {sharing(`https://wa.me/${phone.length === 9 ? `51${phone}` : phone}?text=${share}`, 'WhatsApp')}
-        {sharing(`mailto:${data.customer?.email ?? ''}?subject=${encodeURIComponent(`${model.title} ${number}`)}&body=${share}`, 'Correo')}
+        {sharing(`https://wa.me/${phone.length === 9 ? `51${phone}` : phone}?text=${share}`, 'WhatsApp (solo texto)')}
+        {sharing(`mailto:${data.customer?.email ?? ''}?subject=${encodeURIComponent(`${model.title} ${number}`)}&body=${share}`, 'Correo (solo texto)')}
       </div>
+      <PdfActions name={pdfFileName(number)} load={loadPdf} loadKey={JSON.stringify([data, format, settings, phones, branchId, logo?.length])} message={message} phone={phone} email={data.customer?.email} />
       {data.fiscalNote && <p className="no-print msg info">{data.fiscalNote}</p>}
       <article className={`receipt print-area ${format}`}>
         <header>

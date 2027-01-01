@@ -409,3 +409,13 @@ Decisión del usuario tras los cortes por límite de CPU en Workers (error 1102,
 - **Cloudflare se conserva inactivo** (no se revierte): `wrangler.jsonc` (incluido Smart Placement), `cloudflare/`, `open-next.config.ts`, `scripts/static-pages.mjs`, `scripts/check-worker-env.mjs` y los scripts `build`, `preview` y `deploy`. Vercel los ignora. El repositorio debe quedar desconectado de Workers Builds y sin cron allí.
 - **Sigue valiendo en Vercel:** la sincronización espaciada (`syncDue`), Next 16.5.3, `fetch` con `redirect: 'manual'` y el generador de Prisma extra (solo se usa al compilar para Cloudflare).
 - **Verificado antes de publicar:** `npm ci` y `npm run build:next` en Node 26 (el del proyecto en Vercel), pruebas y un recorrido local con `next start`. El despliegue en Vercel, pendiente.
+
+## Comprobantes en PDF (2027-01-01)
+Un cliente reportó que al compartir una boleta o factura solo salía texto: los botones de WhatsApp y correo eran enlaces con un resumen. **Sin cambios de esquema ni librerías nuevas** (`pdf-lib` y `bwip-js` ya estaban).
+
+- **Un solo generador** (`src/shared/receipt-pdf.ts`), A4 o ticket de 80 mm, con las mismas reglas de emisor, cliente y condición tributaria que la pantalla. No consulta nada: recibe datos que ya pasaron por los permisos.
+- **En el dispositivo** para el punto de venta y el historial (se carga bajo demanda, queda en la caché del service worker y funciona sin conexión). **En el servidor** para `GET sales/:id/pdf` (mismos permisos que ver la venta: sucursal y, sin reportes, solo las propias) y `GET sunat/documents/:id/pdf` (quien administra la facturación). El negocio sale de la sesión; otro negocio recibe 404.
+- Un comprobante anulado antes de enviarse (`VOIDED`) no se imprime con número fiscal: el servidor responde 409 y se descarga como interno desde Ventas.
+- **Compartir:** Web Share con el archivo, preparado antes del toque porque el navegador exige activación del usuario. Sin soporte, descarga y enlaces a WhatsApp o correo para adjuntarlo a mano. No existe servicio de correo, así que no se envía desde el servidor.
+- **Sin módulo nuevo:** es parte del comprobante que ya controlan `pos` y `sunat` (como la exportación CSV en reportes).
+- **Límites:** fuentes estándar (WinAnsi): emojis u otros alfabetos salen como «?». El PDF solo admite logo PNG o JPEG: el dispositivo convierte un WEBP, el servidor lo omite (un logo nuevo ya no se guarda en WEBP). La nota de crédito en PDF solo está en Comprobantes SUNAT. La marca del producto se toma del catálogo actual.

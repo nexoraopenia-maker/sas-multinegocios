@@ -28,14 +28,23 @@ export async function api<T = unknown>(path: string, options: { body?: unknown; 
   return data as T;
 }
 
-export async function download(path: string, filename: string) {
+/** Archivo de la API (PDF, Excel, XML…) sin descargarlo todavía. */
+export async function fetchFile(path: string): Promise<Blob> {
   let res: Response;
   try { res = await fetch(`/api/${path}`, { credentials: 'same-origin' }); } catch { throw new OfflineError(); }
   if (!res.ok) throw new ApiError((await res.json().catch(() => ({}))).error ?? 'No se pudo descargar', res.status, 'ERROR');
-  const url = URL.createObjectURL(await res.blob());
-  const a = Object.assign(document.createElement('a'), { href: url, download: filename });
-  a.click();
+  return res.blob();
+}
+
+/** Guarda en el equipo un archivo ya obtenido. */
+export function saveBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  Object.assign(document.createElement('a'), { href: url, download: filename }).click();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+export async function download(path: string, filename: string) {
+  saveBlob(await fetchFile(path), filename);
 }
 
 export const errorText = (e: unknown) => (e instanceof Error ? e.message : 'Ocurrió un error');

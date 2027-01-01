@@ -53,9 +53,15 @@ async function logoDataUrl(file: File): Promise<string> {
   const image = await createImageBitmap(file);
   const scale = Math.min(1, 400 / image.width, 200 / image.height);
   const canvas = Object.assign(document.createElement('canvas'), { width: Math.max(1, Math.round(image.width * scale)), height: Math.max(1, Math.round(image.height * scale)) });
-  canvas.getContext('2d')!.drawImage(image, 0, 0, canvas.width, canvas.height);
+  const context = canvas.getContext('2d')!;
+  context.drawImage(image, 0, 0, canvas.width, canvas.height);
   const png = canvas.toDataURL('image/png');
-  return png.length <= 180_000 ? png : canvas.toDataURL('image/webp', 0.8);
+  if (png.length <= 180_000) return png;
+  // JPEG y no WEBP: el PDF solo admite PNG y JPEG. Fondo blanco, porque JPEG no tiene transparencia.
+  context.globalCompositeOperation = 'destination-over';
+  context.fillStyle = '#fff';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/jpeg', 0.85);
 }
 
 function LogoCard() {
